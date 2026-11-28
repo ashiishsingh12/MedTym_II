@@ -1,0 +1,403 @@
+{
+  "entities": {
+    "UsernameReservationDoc": {
+      "title": "Username Reservation",
+      "description": "Unique lowercase username reservation mapping to owning Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID that owns this username."
+        },
+        "username": {
+          "type": "string",
+          "description": "Lowercase unique username (3-30 alphanumeric/underscore chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "username", "createdAt"]
+    },
+    "UserProfileDoc": {
+      "title": "User Profile",
+      "description": "Private user account profile and default medication reminder times.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "username": {
+          "type": "string",
+          "description": "Unique username chosen at registration."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the dashboard greeting."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address."
+        },
+        "firstName": {
+          "type": "string",
+          "description": "Optional user first name."
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Optional user last name."
+        },
+        "gender": {
+          "type": "string",
+          "description": "Optional user gender."
+        },
+        "dob": {
+          "type": "string",
+          "description": "Optional date of birth in dd-mm-yyyy format."
+        },
+        "state": {
+          "type": "string",
+          "description": "Optional state of residence."
+        },
+        "city": {
+          "type": "string",
+          "description": "Optional city of residence."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional phone number."
+        },
+        "morningHour": {
+          "type": "integer",
+          "description": "Default morning reminder hour (0-23)."
+        },
+        "morningMinute": {
+          "type": "integer",
+          "description": "Default morning reminder minute (0-59)."
+        },
+        "afternoonHour": {
+          "type": "integer",
+          "description": "Default afternoon reminder hour (0-23)."
+        },
+        "afternoonMinute": {
+          "type": "integer",
+          "description": "Default afternoon reminder minute (0-59)."
+        },
+        "eveningHour": {
+          "type": "integer",
+          "description": "Default evening reminder hour (0-23)."
+        },
+        "eveningMinute": {
+          "type": "integer",
+          "description": "Default evening reminder minute (0-59)."
+        },
+        "nightHour": {
+          "type": "integer",
+          "description": "Default night reminder hour (0-23)."
+        },
+        "nightMinute": {
+          "type": "integer",
+          "description": "Default night reminder minute (0-59)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "morningHour",
+        "morningMinute",
+        "afternoonHour",
+        "afternoonMinute",
+        "eveningHour",
+        "eveningMinute",
+        "nightHour",
+        "nightMinute",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FamilyMemberDoc": {
+      "title": "Family Member",
+      "description": "Patient or family member profile scoped to a single user account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "name": {
+          "type": "string",
+          "description": "Member display name."
+        },
+        "relation": {
+          "type": "string",
+          "description": "Relationship label such as Self, Parent, Child."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Ordering weight in switcher."
+        },
+        "defaultMember": {
+          "type": "boolean",
+          "description": "Whether this member is one of the default seeded profiles."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "relation",
+        "sortOrder",
+        "defaultMember",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MedicineDoc": {
+      "title": "Medicine",
+      "description": "Medication schedule, slot alerts, meal timing, and recurrence rule for a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "memberId": {
+          "type": "string",
+          "description": "FamilyMember document ID this medicine belongs to."
+        },
+        "name": {
+          "type": "string",
+          "description": "Medicine name."
+        },
+        "dosage": {
+          "type": "string",
+          "description": "Dosage description."
+        },
+        "form": {
+          "type": "string",
+          "description": "Medicine form or custom type label."
+        },
+        "mealRelation": {
+          "type": "string",
+          "enum": ["BEFORE_MEAL", "AFTER_MEAL", "WITH_MEAL", "ANYTIME"],
+          "description": "Default meal timing."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional medication notes."
+        },
+        "morningEnabled": { "type": "boolean" },
+        "morningHour": { "type": "integer" },
+        "morningMinute": { "type": "integer" },
+        "morningMealRelation": {
+          "type": "string",
+          "enum": ["BEFORE_MEAL", "AFTER_MEAL", "WITH_MEAL", "ANYTIME"]
+        },
+        "afternoonEnabled": { "type": "boolean" },
+        "afternoonHour": { "type": "integer" },
+        "afternoonMinute": { "type": "integer" },
+        "afternoonMealRelation": {
+          "type": "string",
+          "enum": ["BEFORE_MEAL", "AFTER_MEAL", "WITH_MEAL", "ANYTIME"]
+        },
+        "eveningEnabled": { "type": "boolean" },
+        "eveningHour": { "type": "integer" },
+        "eveningMinute": { "type": "integer" },
+        "eveningMealRelation": {
+          "type": "string",
+          "enum": ["BEFORE_MEAL", "AFTER_MEAL", "WITH_MEAL", "ANYTIME"]
+        },
+        "nightEnabled": { "type": "boolean" },
+        "nightHour": { "type": "integer" },
+        "nightMinute": { "type": "integer" },
+        "nightMealRelation": {
+          "type": "string",
+          "enum": ["BEFORE_MEAL", "AFTER_MEAL", "WITH_MEAL", "ANYTIME"]
+        },
+        "startDateKey": {
+          "type": "string",
+          "description": "Optional start date in yyyy-MM-dd format."
+        },
+        "endDateKey": {
+          "type": "string",
+          "description": "Optional end date in yyyy-MM-dd format."
+        },
+        "recurrenceFrequency": {
+          "type": "string",
+          "enum": ["NONE", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"]
+        },
+        "recurrenceInterval": { "type": "integer" },
+        "recurrenceDays": { "type": "string" },
+        "recurrenceEndType": {
+          "type": "string",
+          "enum": ["NEVER", "ON_DATE", "AFTER_OCCURRENCES"]
+        },
+        "recurrenceCount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "memberId",
+        "name",
+        "dosage",
+        "form",
+        "mealRelation",
+        "notes",
+        "morningEnabled",
+        "morningHour",
+        "morningMinute",
+        "morningMealRelation",
+        "afternoonEnabled",
+        "afternoonHour",
+        "afternoonMinute",
+        "afternoonMealRelation",
+        "eveningEnabled",
+        "eveningHour",
+        "eveningMinute",
+        "eveningMealRelation",
+        "nightEnabled",
+        "nightHour",
+        "nightMinute",
+        "nightMealRelation",
+        "recurrenceFrequency",
+        "recurrenceInterval",
+        "recurrenceDays",
+        "recurrenceEndType",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DoseLogDoc": {
+      "title": "Dose Log",
+      "description": "Taken or skipped medication dose event scoped to a single user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "medicineId": {
+          "type": "string",
+          "description": "Associated Medicine document ID."
+        },
+        "memberId": {
+          "type": "string",
+          "description": "Associated FamilyMember document ID."
+        },
+        "memberName": {
+          "type": "string",
+          "description": "Snapshot of member name at dose time."
+        },
+        "medicineName": {
+          "type": "string",
+          "description": "Snapshot of medicine name at dose time."
+        },
+        "dosage": {
+          "type": "string",
+          "description": "Snapshot of dosage at dose time."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Date key in yyyy-MM-dd format."
+        },
+        "slot": {
+          "type": "string",
+          "enum": ["MORNING", "AFTERNOON", "EVENING", "NIGHT"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["TAKEN", "SKIPPED"]
+        },
+        "scheduledTimeLabel": {
+          "type": "string",
+          "description": "Formatted reminder time label such as 08:00 AM."
+        },
+        "takenAtEpochMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the dose was logged."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "medicineId",
+        "memberId",
+        "memberName",
+        "medicineName",
+        "dosage",
+        "dateKey",
+        "slot",
+        "status",
+        "scheduledTimeLabel",
+        "takenAtEpochMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservationDoc" },
+      "description": "Unique username availability check and reservation per user."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Private user account and default reminder settings isolated by Firebase Auth UID."
+    },
+    "/users/{userId}/familyMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/FamilyMemberDoc" },
+      "description": "Family member profiles strictly isolated per user."
+    },
+    "/users/{userId}/medicines/{medicineId}": {
+      "schema": { "$ref": "#/entities/MedicineDoc" },
+      "description": "Medication timetable entries strictly isolated per user."
+    },
+    "/users/{userId}/doseLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DoseLogDoc" },
+      "description": "Daily taken and skipped dose logs strictly isolated per user."
+    }
+  }
+}
