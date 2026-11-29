@@ -195,14 +195,18 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
 
-        val firebaseReady = try {
+        val firebaseInitError = try {
             if (FirebaseApp.getApps(this).isEmpty()) {
-                FirebaseApp.initializeApp(this) != null
+                if (FirebaseApp.initializeApp(this) == null) {
+                    "FirebaseApp.initializeApp returned null (google_app_id resource missing for ${BuildConfig.APPLICATION_ID})."
+                } else {
+                    null
+                }
             } else {
-                true
+                null
             }
-        } catch (_: Exception) {
-            false
+        } catch (e: Exception) {
+            e.localizedMessage ?: e::class.java.simpleName
         }
 
         try {
@@ -212,8 +216,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MedTimeTheme {
-                if (!firebaseReady) {
-                    FirebaseConfigErrorScreen()
+                if (firebaseInitError != null) {
+                    FirebaseConfigErrorScreen(details = firebaseInitError)
                 } else {
                     var showStartupSplash by rememberSaveable { mutableStateOf(true) }
                     var isContentReady by remember { mutableStateOf(false) }
@@ -245,7 +249,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun FirebaseConfigErrorScreen() {
+private fun FirebaseConfigErrorScreen(details: String? = null) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -264,10 +268,17 @@ private fun FirebaseConfigErrorScreen() {
                     color = MaterialTheme.colorScheme.error
                 )
                 Text(
-                    text = "app/google-services.json file missing hai. Firebase Console se package name 'com.example' ke liye google-services.json download karke app/ folder mein add karein aur dobara APK build karein.",
+                    text = "app/google-services.json missing ya invalid hai (${BuildConfig.APPLICATION_ID}). Firebase Console se package name '${BuildConfig.APPLICATION_ID}' ke liye google-services.json add karke dobara APK build karein.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (!details.isNullOrBlank()) {
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
     }
@@ -297,8 +308,11 @@ fun AppNavigation(
 
     val pair = initResult.getOrNull()
     if (pair == null) {
+        val initError = initResult.exceptionOrNull()?.let {
+            it.localizedMessage ?: it::class.java.simpleName
+        }
         LaunchedEffect(Unit) { onContentReadyChanged(true) }
-        FirebaseConfigErrorScreen()
+        FirebaseConfigErrorScreen(details = initError)
         return
     }
 

@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "(default)",
+      "database": "ai-studio-android-medtime-c1ca1ab3-c520-42ef-aa6a-e44ccefe18d8",
       "rules": "firestore.rules"
     }
   ],
