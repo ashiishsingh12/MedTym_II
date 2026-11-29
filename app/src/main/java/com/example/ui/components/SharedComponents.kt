@@ -92,16 +92,20 @@ import com.example.model.todayDateKey
 import com.example.model.todayUtcMillis
 import com.example.model.utcMillisToDateKey
 import com.example.model.weekdayFullName
-import com.example.ui.theme.AfternoonAccent
+import com.example.ui.theme.AfternoonAccentDark
+import com.example.ui.theme.AfternoonAccentLight
 import com.example.ui.theme.AfternoonSurfaceDark
 import com.example.ui.theme.AfternoonSurfaceLight
-import com.example.ui.theme.EveningAccent
+import com.example.ui.theme.EveningAccentDark
+import com.example.ui.theme.EveningAccentLight
 import com.example.ui.theme.EveningSurfaceDark
 import com.example.ui.theme.EveningSurfaceLight
-import com.example.ui.theme.MorningAccent
+import com.example.ui.theme.MorningAccentDark
+import com.example.ui.theme.MorningAccentLight
 import com.example.ui.theme.MorningSurfaceDark
 import com.example.ui.theme.MorningSurfaceLight
-import com.example.ui.theme.NightAccent
+import com.example.ui.theme.NightAccentDark
+import com.example.ui.theme.NightAccentLight
 import com.example.ui.theme.NightSurfaceDark
 import com.example.ui.theme.NightSurfaceLight
 
@@ -116,22 +120,22 @@ fun rememberSlotVisualStyle(slot: TimeSlot): SlotVisualStyle {
     val dark = isSystemInDarkTheme()
     return when (slot) {
         TimeSlot.MORNING -> SlotVisualStyle(
-            accent = MorningAccent,
+            accent = if (dark) MorningAccentDark else MorningAccentLight,
             container = if (dark) MorningSurfaceDark else MorningSurfaceLight,
             icon = Icons.Filled.WbTwilight
         )
         TimeSlot.AFTERNOON -> SlotVisualStyle(
-            accent = AfternoonAccent,
+            accent = if (dark) AfternoonAccentDark else AfternoonAccentLight,
             container = if (dark) AfternoonSurfaceDark else AfternoonSurfaceLight,
             icon = Icons.Filled.WbSunny
         )
         TimeSlot.EVENING -> SlotVisualStyle(
-            accent = EveningAccent,
+            accent = if (dark) EveningAccentDark else EveningAccentLight,
             container = if (dark) EveningSurfaceDark else EveningSurfaceLight,
             icon = Icons.Filled.NightsStay
         )
         TimeSlot.NIGHT -> SlotVisualStyle(
-            accent = NightAccent,
+            accent = if (dark) NightAccentDark else NightAccentLight,
             container = if (dark) NightSurfaceDark else NightSurfaceLight,
             icon = Icons.Filled.Bedtime
         )

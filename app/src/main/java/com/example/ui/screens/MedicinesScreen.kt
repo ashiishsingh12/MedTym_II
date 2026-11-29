@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -58,6 +59,12 @@ import com.example.model.formatTime12h
 import com.example.ui.components.GoogleCalendarRecurrenceDialog
 import com.example.ui.components.SlotChipBadge
 import com.example.ui.components.iconVector
+import com.example.ui.theme.MedCardBorderDarkOdd
+import com.example.ui.theme.MedCardBorderLightOdd
+import com.example.ui.theme.MedCardDarkEven
+import com.example.ui.theme.MedCardDarkOdd
+import com.example.ui.theme.MedCardLightEven
+import com.example.ui.theme.MedCardLightOdd
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -161,7 +168,6 @@ fun MedicinesScreen(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -183,14 +189,19 @@ fun MedicinesScreen(
                 }
             }
         } else {
-            items(items = medicines, key = { it.id }) { medicine ->
+            itemsIndexed(items = medicines, key = { _, it -> it.id }) { index, medicine ->
+                val isAlternateShade = index % 2 == 1
+                val dark = isSystemInDarkTheme()
+                val cardContainer = when {
+                    !medicine.active && isAlternateShade -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                    !medicine.active -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                    dark -> if (isAlternateShade) MedCardDarkOdd else MedCardDarkEven
+                    else -> if (isAlternateShade) MedCardLightOdd else MedCardLightEven
+                }
                 Card(
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (medicine.active) MaterialTheme.colorScheme.surface
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                    colors = CardDefaults.cardColors(containerColor = cardContainer),
+                    border = null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("medicine_card_${medicine.id}")

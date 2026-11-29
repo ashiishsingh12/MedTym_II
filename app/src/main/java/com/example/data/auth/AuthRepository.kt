@@ -10,6 +10,7 @@ import com.example.model.isValidDmyDob
 import com.example.model.normalizePhoneDigits
 import com.example.notifications.MedicationReminderScheduler
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
@@ -31,9 +32,10 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private const val TAG = "MedTymAuth"
-private const val AUTH_SYNTHETIC_DOMAIN = "users.medtym.app"
+private const val LEGACY_SYNTHETIC_DOMAIN = "users.medtym.app"
 private val USERNAME_REGEX = Regex("^[a-z0-9_]{3,30}$")
 private val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+const val REQUIRE_EMAIL_VERIFICATION = false
 
 enum class UsernameAvailability {
     IDLE,
@@ -69,9 +71,6 @@ fun normalizeUsername(raw: String): String = raw.trim().lowercase()
 
 fun isValidUsernameFormat(raw: String): Boolean =
     USERNAME_REGEX.matches(normalizeUsername(raw))
-
-private fun toSyntheticAuthEmail(usernameLower: String): String =
-    "$usernameLower@$AUTH_SYNTHETIC_DOMAIN"
 
 suspend fun checkUsernameAvailability(
     db: FirebaseFirestore,
@@ -115,7 +114,7 @@ suspend fun registerWithUsername(
     val dob = form.dob.trim().take(20)
     val state = form.state.trim().take(50)
     val city = form.city.trim().take(50)
-    val email = form.email.trim().take(120)
+    val email = form.email.trim().lowercase().take(120)
     val phone = normalizePhoneDigits(form.phone).take(20)
 
     if (firstName.isEmpty()) {
@@ -139,11 +138,11 @@ suspend fun registerWithUsername(
     if (email.isEmpty() || !EMAIL_REGEX.matches(email)) {
         return Result.failure(IllegalArgumentException("Enter a valid Email ID."))
     }
-    if (phone.length < 10) {
-        return Result.failure(IllegalArgumentException("Enter a valid 10-digit Phone No."))
+    if (phone.length != 10) {
+        return Result.failure(IllegalArgumentException("Enter a valid 10-digit Mobile Number."))
     }
 
-    // Step 1: Verify username availability in Firestore before creating Firebase Auth user
+    // Step 1: Verify username availability in Firestore before creating Firebase Auth account
     val availabilityResult = checkUsernameAvailability(db, usernameLower)
     if (availabilityResult.isFailure) {
         val err = availabilityResult.exceptionOrNull()
@@ -159,14 +158,14 @@ suspend fun registerWithUsername(
         )
     }
 
-    // Step 2: Create Firebase Auth account backed by username
+    // Step 2: Create Firebase Auth account with user's real email & password
     val authResult = try {
-        auth.createUserWithEmailAndPassword(toSyntheticAuthEmail(usernameLower), form.password).await()
+        auth.createUserWithEmailAndPassword(email, form.password).await()
     } catch (e: CancellationException) {
         throw e
     } catch (e: FirebaseAuthUserCollisionException) {
         return Result.failure(
-            IllegalStateException("Username '$usernameLower' is not available. Please choose another.")
+            IllegalStateException("This Email ID is already registered. Please log in instead.")
         )
     } catch (e: Exception) {
         Log.w(TAG, "Auth registration failed", e)
@@ -180,7 +179,7 @@ suspend fun registerWithUsername(
     val uid = user.uid
     val fullName = listOf(firstName, lastName).filter { it.isNotEmpty() }.joinToString(" ").take(80)
 
-    // Step 3: Reserve username + create user profile + seed default family members in Firestore
+    // Step 3: Reserve username + save user profile + seed default family members in Firestore
     return try {
         val batch = db.batch()
         batch.set(
@@ -188,6 +187,7 @@ suspend fun registerWithUsername(
             mapOf(
                 "userId" to uid,
                 "username" to usernameLower,
+                "email" to email,
                 "createdAt" to FieldValue.serverTimestamp()
             )
         )
@@ -228,6 +228,18 @@ suspend fun registerWithUsername(
         runCatching {
             user.updateProfile(userProfileChangeRequest { displayName = fullName }).await()
         }
+
+        // Step 4: Send Firebase email verification link when verification is enabled
+        if (REQUIRE_EMAIL_VERIFICATION) {
+            try {
+                user.sendEmailVerification().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Initial sendEmailVerification failed (user can resend)", e)
+            }
+        }
+
         Result.success(user)
     } catch (e: CancellationException) {
         throw e
@@ -245,34 +257,105 @@ suspend fun registerWithUsername(
     }
 }
 
-suspend fun loginWithUsername(
+suspend fun loginWithUsernameOrEmail(
+    db: FirebaseFirestore,
     auth: FirebaseAuth = Firebase.auth,
-    rawUsername: String,
+    rawIdentifier: String,
     password: String
 ): Result<FirebaseUser> {
-    val usernameLower = normalizeUsername(rawUsername)
-    if (!USERNAME_REGEX.matches(usernameLower)) {
-        return Result.failure(
-            IllegalArgumentException("Enter a valid username (3-30 letters, numbers, or _).")
-        )
+    val trimmed = rawIdentifier.trim()
+    if (trimmed.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Please enter your username or email."))
     }
     if (password.isBlank()) {
         return Result.failure(IllegalArgumentException("Please enter your password."))
     }
+
+    val emailToSignIn: String = if (trimmed.contains("@")) {
+        val lowerEmail = trimmed.lowercase()
+        if (!EMAIL_REGEX.matches(lowerEmail)) {
+            return Result.failure(IllegalArgumentException("Enter a valid Email ID."))
+        }
+        lowerEmail
+    } else {
+        val usernameLower = normalizeUsername(trimmed)
+        if (!USERNAME_REGEX.matches(usernameLower)) {
+            return Result.failure(
+                IllegalArgumentException("Enter a valid username or email address.")
+            )
+        }
+        try {
+            val snap = db.collection("usernames").document(usernameLower).get().await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalStateException("Invalid username or password."))
+            }
+            val storedEmail = snap.getString("email")?.trim()?.lowercase().orEmpty()
+            if (storedEmail.isNotBlank()) {
+                storedEmail
+            } else {
+                "$usernameLower@$LEGACY_SYNTHETIC_DOMAIN"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "usernames/$usernameLower")
+            return Result.failure(
+                IllegalStateException(mapFirebaseError(e, "Unable to sign in. Please try again."))
+            )
+        }
+    }
+
     return try {
-        val result = auth.signInWithEmailAndPassword(
-            toSyntheticAuthEmail(usernameLower),
-            password
-        ).await()
-        val user = result.user
+        val result = auth.signInWithEmailAndPassword(emailToSignIn, password).await()
+        val signedInUser = result.user
             ?: return Result.failure(IllegalStateException("Could not open user session."))
-        Result.success(user)
+        runCatching { signedInUser.reload().await() }
+        val refreshedUser = auth.currentUser ?: signedInUser
+        Result.success(refreshedUser)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "Username sign-in failed", e)
+        Log.w(TAG, "Sign-in failed", e)
         Result.failure(
             IllegalStateException(mapFirebaseError(e, "Invalid username or password."))
+        )
+    }
+}
+
+suspend fun checkEmailVerified(auth: FirebaseAuth = Firebase.auth): Result<Boolean> {
+    val user = auth.currentUser
+        ?: return Result.failure(IllegalStateException("Session expired. Please log in again."))
+    return try {
+        user.reload().await()
+        val verified = auth.currentUser?.isEmailVerified == true
+        Result.success(verified)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to reload Firebase user", e)
+        Result.failure(
+            IllegalStateException(mapFirebaseError(e, "Could not refresh verification status. Please try again."))
+        )
+    }
+}
+
+suspend fun resendVerificationEmail(auth: FirebaseAuth = Firebase.auth): Result<Boolean> {
+    val user = auth.currentUser
+        ?: return Result.failure(IllegalStateException("Session expired. Please log in again."))
+    return try {
+        runCatching { user.reload().await() }
+        val refreshed = auth.currentUser ?: user
+        if (refreshed.isEmailVerified) {
+            return Result.success(true)
+        }
+        refreshed.sendEmailVerification().await()
+        Result.success(false)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to resend verification email", e)
+        Result.failure(
+            IllegalStateException(mapFirebaseError(e, "Could not resend verification email."))
         )
     }
 }
@@ -297,7 +380,10 @@ fun signOutWithCleanup(
 private fun mapFirebaseError(error: Throwable?, fallback: String): String {
     if (error == null) return fallback
     if (error is FirebaseAuthInvalidUserException || error is FirebaseAuthInvalidCredentialsException) {
-        return "Invalid username or password."
+        return "Invalid username/email or password."
+    }
+    if (error is FirebaseTooManyRequestsException) {
+        return "Too many requests. Please wait a moment before trying again."
     }
     if (error is FirebaseAuthException) {
         val code = error.errorCode

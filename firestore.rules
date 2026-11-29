@@ -132,10 +132,11 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidUsername(username) &&
                        !exists(/databases/$(database)/documents/usernames/$(username)) &&
-                       incoming().keys().hasAll(['userId', 'username', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'username', 'createdAt']) &&
+                       incoming().keys().hasAll(['userId', 'username', 'email', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'email', 'createdAt']) &&
                        incoming().userId == request.auth.uid &&
                        incoming().username == username &&
+                       incoming().email is string && incoming().email.size() >= 3 && incoming().email.size() <= 120 &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
 
       allow update: if false;

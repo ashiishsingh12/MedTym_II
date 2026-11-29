@@ -89,6 +89,7 @@ import com.example.model.todayDateKey
 import com.example.ui.components.GoogleCalendarRecurrenceDialog
 import com.example.ui.components.MedTimePickerDialog
 import com.example.ui.components.iconVector
+import com.example.ui.components.medtymOutlinedFieldColors
 import com.example.ui.components.rememberSlotVisualStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -350,6 +351,7 @@ fun MedicineEditorSheet(
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
+                        colors = medtymOutlinedFieldColors(),
                         modifier = Modifier
                             .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                             .fillMaxWidth()
@@ -416,6 +418,7 @@ fun MedicineEditorSheet(
                             },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
+                            colors = medtymOutlinedFieldColors(),
                             modifier = Modifier
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                                 .fillMaxWidth()
@@ -554,6 +557,7 @@ fun MedicineEditorSheet(
                             imeAction = ImeAction.Next
                         ),
                         shape = RoundedCornerShape(14.dp),
+                        colors = medtymOutlinedFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("custom_medicine_type_input")
@@ -577,6 +581,7 @@ fun MedicineEditorSheet(
                         imeAction = ImeAction.Next
                     ),
                     shape = RoundedCornerShape(14.dp),
+                    colors = medtymOutlinedFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("medicine_name_input")
@@ -603,6 +608,7 @@ fun MedicineEditorSheet(
                             },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
+                            colors = medtymOutlinedFieldColors(),
                             modifier = Modifier
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                                 .fillMaxWidth()
@@ -707,6 +713,7 @@ fun MedicineEditorSheet(
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
+                        colors = medtymOutlinedFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("medicine_dosage_input")
@@ -858,6 +865,7 @@ fun MedicineEditorSheet(
                     placeholder = { Text("e.g., Drink full glass of warm water") },
                     maxLines = 2,
                     shape = RoundedCornerShape(14.dp),
+                    colors = medtymOutlinedFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("medicine_notes_input")

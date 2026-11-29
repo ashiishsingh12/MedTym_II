@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "MedTym"
+rootProject.name = "Medtym"
 
 include(":app")

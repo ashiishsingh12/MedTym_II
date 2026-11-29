@@ -13,13 +13,17 @@
           "type": "string",
           "description": "Lowercase unique username (3-30 alphanumeric/underscore chars)."
         },
+        "email": {
+          "type": "string",
+          "description": "Registered email address associated with the username for login."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
           "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
         }
       },
-      "required": ["userId", "username", "createdAt"]
+      "required": ["userId", "username", "email", "createdAt"]
     },
     "UserProfileDoc": {
       "title": "User Profile",

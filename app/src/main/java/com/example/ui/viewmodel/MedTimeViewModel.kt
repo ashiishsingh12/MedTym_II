@@ -50,6 +50,7 @@ data class TimetableDashboardState(
     val doseLogs: List<DoseLog>,
     val todayDoses: List<ScheduledDoseItem>,
     val selectedFilter: TodayDoseFilter,
+    val showTillNowOnly: Boolean,
     val todayTakenCount: Int,
     val todayTotalCount: Int,
     val weeklySummary: List<DayAdherenceSummary>
@@ -65,6 +66,7 @@ class MedTimeViewModel(
 
     private val _selectedFilter = MutableStateFlow<TodayDoseFilter>(TodayDoseFilter.All)
     private val _selectedMemberId = MutableStateFlow(FamilyMember.SELF_ID)
+    private val _showTillNowOnly = MutableStateFlow(true)
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving
@@ -147,8 +149,12 @@ class MedTimeViewModel(
                 initialValue = UiState.Loading
             )
 
-    private val selectionFlow = combine(_selectedFilter, _selectedMemberId) { filter, memberId ->
-        filter to memberId
+    private val selectionFlow = combine(
+        _selectedFilter,
+        _selectedMemberId,
+        _showTillNowOnly
+    ) { filter, memberId, tillNowOnly ->
+        Triple(filter, memberId, tillNowOnly)
     }
 
     val dashboardState: StateFlow<UiState<TimetableDashboardState>> = combine(
@@ -157,7 +163,7 @@ class MedTimeViewModel(
         medicinesFlow,
         doseLogsFlow,
         selectionFlow
-    ) { profileState, membersState, medsState, logsState, (filter, activeMemberId) ->
+    ) { profileState, membersState, medsState, logsState, (filter, activeMemberId, tillNowOnly) ->
         when {
             medsState is UiState.Error -> UiState.Error(medsState.message)
             logsState is UiState.Error -> UiState.Error(logsState.message)
@@ -262,6 +268,7 @@ class MedTimeViewModel(
                         doseLogs = filteredLogs,
                         todayDoses = allTodayDoses,
                         selectedFilter = filter,
+                        showTillNowOnly = tillNowOnly,
                         todayTakenCount = todayTaken,
                         todayTotalCount = totalScheduledPerDay,
                         weeklySummary = weekly
@@ -328,7 +335,17 @@ class MedTimeViewModel(
         _selectedFilter.value = filter
     }
 
+    fun setShowTillNowOnly(tillNowOnly: Boolean) {
+        _showTillNowOnly.value = tillNowOnly
+    }
+
     fun toggleDoseTaken(item: ScheduledDoseItem) {
+        val now = java.util.Calendar.getInstance()
+        val nowMinutes = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+        val doseMinutes = item.hour * 60 + item.minute
+        if (!item.isTaken && nowMinutes < doseMinutes) {
+            return
+        }
         viewModelScope.launch {
             val todayKey = todayDateKey()
             val result = if (item.isTaken) {
@@ -355,6 +372,12 @@ class MedTimeViewModel(
     }
 
     fun markDoseSkipped(item: ScheduledDoseItem) {
+        val now = java.util.Calendar.getInstance()
+        val nowMinutes = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+        val doseMinutes = item.hour * 60 + item.minute
+        if (nowMinutes < doseMinutes) {
+            return
+        }
         viewModelScope.launch {
             val result = repository.markDoseStatus(
                 userId = currentUserId,

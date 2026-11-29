@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -12,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,8 +24,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +34,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Restaurant
@@ -40,10 +47,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.Lifecycle
@@ -71,17 +84,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.FamilyMember
 import com.example.model.Medicine
 import com.example.model.ScheduledDoseItem
 import com.example.model.TimeSlot
 import com.example.model.TodayDoseFilter
+import com.example.model.formatTime12h
 import com.example.ui.components.iconVector
 import com.example.ui.components.rememberSlotVisualStyle
+import com.example.ui.theme.MedCardBorderDarkOdd
+import com.example.ui.theme.MedCardBorderLightOdd
+import com.example.ui.theme.MedCardDarkEven
+import com.example.ui.theme.MedCardDarkOdd
+import com.example.ui.theme.MedCardLightEven
+import com.example.ui.theme.MedCardLightOdd
+import com.example.ui.theme.SuccessContainerAltDark
+import com.example.ui.theme.SuccessContainerAltLight
 import com.example.ui.theme.SuccessContainerDark
 import com.example.ui.theme.SuccessContainerLight
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.SuccessGreenDark
 import com.example.ui.viewmodel.TimetableDashboardState
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -95,17 +119,14 @@ fun TodayScreen(
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
     onSelectFilter: (TodayDoseFilter) -> Unit,
+    onToggleTillNowOnly: (Boolean) -> Unit,
     onToggleDoseTaken: (ScheduledDoseItem) -> Unit,
     onMarkDoseSkipped: (ScheduledDoseItem) -> Unit,
     onEditMedicine: (Medicine) -> Unit,
+    onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pendingDoses = remember(state.todayDoses) {
-        state.todayDoses.filter { !it.isTaken }
-    }
-    val takenDoses = remember(state.todayDoses) {
-        state.todayDoses.filter { it.isTaken }
-    }
+    val context = LocalContext.current
     var currentTimeMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -119,7 +140,7 @@ fun TodayScreen(
     }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(30_000L)
+            delay(5_000L)
             currentTimeMillis = System.currentTimeMillis()
         }
     }
@@ -127,13 +148,34 @@ fun TodayScreen(
     val calendar = remember(currentTimeMillis) {
         Calendar.getInstance().apply { timeInMillis = currentTimeMillis }
     }
-    val nextDose = remember(state.todayDoses, calendar) {
-        val nowMinutes = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
-        val pending = state.todayDoses.filter { !it.isTaken && !it.isSkipped }
-        pending.firstOrNull { (it.hour * 60 + it.minute) >= nowMinutes } ?: pending.firstOrNull()
+    val currentHour = calendar.get(Calendar.HOUR_OF_DAY)
+    val currentMinute = calendar.get(Calendar.MINUTE)
+    val currentMinutes = currentHour * 60 + currentMinute
+    val currentTimeLabel = remember(currentHour, currentMinute, context) {
+        DateFormat.getTimeFormat(context).format(calendar.time)
     }
-    val todayLabel = remember(calendar) {
-        SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(calendar.time)
+
+    val visibleDoses = remember(state.todayDoses, state.showTillNowOnly, currentMinutes) {
+        if (state.showTillNowOnly) {
+            state.todayDoses.filter { (it.hour * 60 + it.minute) <= currentMinutes }
+        } else {
+            state.todayDoses
+        }
+    }
+    val pendingDoses = remember(visibleDoses) {
+        visibleDoses.filter { !it.isTaken }
+    }
+    val takenDoses = remember(visibleDoses) {
+        visibleDoses.filter { it.isTaken }
+    }
+
+    val nextDose = remember(state.todayDoses, currentMinutes) {
+        val pending = state.todayDoses.filter { !it.isTaken && !it.isSkipped }
+        pending.firstOrNull { (it.hour * 60 + it.minute) >= currentMinutes } ?: pending.firstOrNull()
+    }
+    val todayLabel = remember(calendar, currentTimeLabel) {
+        val datePart = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(calendar.time)
+        "$datePart | $currentTimeLabel"
     }
     val greeting = remember(calendar) {
         val hour = calendar.get(Calendar.HOUR_OF_DAY)
@@ -175,7 +217,8 @@ fun TodayScreen(
                 patientName = heroPatientName,
                 dateLabel = todayLabel,
                 takenCount = state.todayTakenCount,
-                totalCount = state.todayTotalCount
+                totalCount = state.todayTotalCount,
+                onOpenHistory = onOpenHistory
             )
         }
 
@@ -183,7 +226,7 @@ fun TodayScreen(
             item {
                 PermissionAlertBanner(
                     title = "Enable Medicine Alert Notifications",
-                    subtitle = "Allow notifications so MedTym can ring and remind you at morning, afternoon, evening, and night times.",
+                    subtitle = "Allow notifications so Medtym can ring and remind you at morning, afternoon, evening, and night times.",
                     actionLabel = "Allow Alerts",
                     onActionClick = onRequestNotificationPermission,
                     testTag = "enable_notifications_button"
@@ -212,6 +255,7 @@ fun TodayScreen(
             item {
                 TodaysNextDoseActiveCard(
                     nextDose = nextDose,
+                    currentMinutes = currentMinutes,
                     allDosesCount = state.todayDoses.size,
                     showMemberBadge = isAllMembers,
                     onMarkTaken = { dose -> onToggleDoseTaken(dose) },
@@ -223,38 +267,58 @@ fun TodayScreen(
                     selectedFilter = state.selectedFilter,
                     onSelectFilter = onSelectFilter,
                     pendingDoses = pendingDoses,
-                    takenCount = takenDoses.size
+                    takenCount = takenDoses.size,
+                    showTillNowOnly = state.showTillNowOnly,
+                    onToggleTillNowOnly = onToggleTillNowOnly
                 )
             }
 
             when (val filter = state.selectedFilter) {
                 is TodayDoseFilter.All -> {
                     if (pendingDoses.isEmpty()) {
+                        val hasHiddenLaterDoses = state.showTillNowOnly &&
+                            state.todayDoses.any { !it.isTaken && (it.hour * 60 + it.minute) > currentMinutes }
                         item {
                             EmptyDoseFilterCard(
-                                icon = if (takenDoses.isNotEmpty()) Icons.Filled.CheckCircle else Icons.Filled.Schedule,
+                                icon = if (takenDoses.isNotEmpty() && !hasHiddenLaterDoses) Icons.Filled.CheckCircle else Icons.Filled.Schedule,
                                 title = when {
-                                    takenDoses.isNotEmpty() -> "All pending doses taken today!"
-                                    state.medicines.any { it.active } -> "No doses scheduled for today"
-                                    else -> "All your medicines are currently paused"
+                                    hasHiddenLaterDoses && takenDoses.isNotEmpty() ->
+                                        "All doses due till $currentTimeLabel are taken"
+                                    hasHiddenLaterDoses ->
+                                        "No doses due till $currentTimeLabel"
+                                    takenDoses.isNotEmpty() ->
+                                        "All pending doses taken today!"
+                                    state.medicines.any { it.active } ->
+                                        "No doses scheduled for today"
+                                    else ->
+                                        "All your medicines are currently paused"
                                 },
                                 subtitle = when {
+                                    hasHiddenLaterDoses ->
+                                        "Upcoming medicines later today are hidden under Till Now. Tap All to view the full day's schedule."
                                     takenDoses.isNotEmpty() ->
                                         "Tap the Taken tab above to view completed medicines."
                                     state.medicines.any { it.active } ->
                                         "Your medicines have upcoming or ended course dates. Open Timetable to review or extend dates."
                                     else ->
                                         "Tap Timetable or Add Medicine to schedule doses."
-                                }
+                                },
+                                actionLabel = if (hasHiddenLaterDoses) "Show All (${state.todayDoses.size})" else null,
+                                onActionClick = if (hasHiddenLaterDoses) {
+                                    { onToggleTillNowOnly(false) }
+                                } else null
                             )
                         }
                     } else {
-                        items(
+                        itemsIndexed(
                             items = pendingDoses,
-                            key = { "pending_${it.slot.name}_${it.medicine.id}" }
-                        ) { doseItem ->
+                            key = { _, it -> "pending_${it.slot.name}_${it.medicine.id}" }
+                        ) { index, doseItem ->
+                            val isDoseTimeReached = currentMinutes >= (doseItem.hour * 60 + doseItem.minute)
                             DoseScheduleCard(
                                 item = doseItem,
+                                isDoseTimeReached = isDoseTimeReached,
+                                isAlternateShade = index % 2 == 1,
                                 showMemberBadge = isAllMembers,
                                 onToggleTaken = { onToggleDoseTaken(doseItem) },
                                 onSkip = { onMarkDoseSkipped(doseItem) },
@@ -268,6 +332,10 @@ fun TodayScreen(
                     val slot = filter.slot
                     val slotPending = pendingDoses.filter { it.slot == slot }
                     val slotTakenCount = takenDoses.count { it.slot == slot }
+                    val hasHiddenSlotDoses = state.showTillNowOnly &&
+                        state.todayDoses.any {
+                            it.slot == slot && !it.isTaken && (it.hour * 60 + it.minute) > currentMinutes
+                        }
 
                     item(key = "header_${slot.name}") {
                         SlotSectionHeader(
@@ -279,26 +347,33 @@ fun TodayScreen(
                     if (slotPending.isEmpty()) {
                         item {
                             EmptyDoseFilterCard(
-                                icon = if (slotTakenCount > 0) Icons.Filled.CheckCircle else Icons.Filled.Schedule,
-                                title = if (slotTakenCount > 0) {
-                                    "All ${slot.displayName} medicines taken"
-                                } else {
-                                    "No active medicines scheduled for ${slot.displayName}"
+                                icon = if (slotTakenCount > 0 && !hasHiddenSlotDoses) Icons.Filled.CheckCircle else Icons.Filled.Schedule,
+                                title = when {
+                                    hasHiddenSlotDoses -> "No ${slot.displayName} doses due till $currentTimeLabel"
+                                    slotTakenCount > 0 -> "All ${slot.displayName} medicines taken"
+                                    else -> "No active medicines scheduled for ${slot.displayName}"
                                 },
-                                subtitle = if (slotTakenCount > 0) {
-                                    "Completed ${slot.displayName} medicines have moved to the Taken tab."
-                                } else {
-                                    "Tap Timetable or Add Medicine to schedule doses for ${slot.displayName}."
-                                }
+                                subtitle = when {
+                                    hasHiddenSlotDoses -> "Tap All to see upcoming ${slot.displayName} medicines scheduled later today."
+                                    slotTakenCount > 0 -> "Completed ${slot.displayName} medicines have moved to the Taken tab."
+                                    else -> "Tap Timetable or Add Medicine to schedule doses for ${slot.displayName}."
+                                },
+                                actionLabel = if (hasHiddenSlotDoses) "Show All" else null,
+                                onActionClick = if (hasHiddenSlotDoses) {
+                                    { onToggleTillNowOnly(false) }
+                                } else null
                             )
                         }
                     } else {
-                        items(
+                        itemsIndexed(
                             items = slotPending,
-                            key = { "slot_${it.slot.name}_${it.medicine.id}" }
-                        ) { doseItem ->
+                            key = { _, it -> "slot_${it.slot.name}_${it.medicine.id}" }
+                        ) { index, doseItem ->
+                            val isDoseTimeReached = currentMinutes >= (doseItem.hour * 60 + doseItem.minute)
                             DoseScheduleCard(
                                 item = doseItem,
+                                isDoseTimeReached = isDoseTimeReached,
+                                isAlternateShade = index % 2 == 1,
                                 showMemberBadge = isAllMembers,
                                 onToggleTaken = { onToggleDoseTaken(doseItem) },
                                 onSkip = { onMarkDoseSkipped(doseItem) },
@@ -321,12 +396,15 @@ fun TodayScreen(
                             )
                         }
                     } else {
-                        items(
+                        itemsIndexed(
                             items = takenDoses,
-                            key = { "only_taken_${it.slot.name}_${it.medicine.id}" }
-                        ) { doseItem ->
+                            key = { _, it -> "only_taken_${it.slot.name}_${it.medicine.id}" }
+                        ) { index, doseItem ->
+                            val isDoseTimeReached = currentMinutes >= (doseItem.hour * 60 + doseItem.minute)
                             DoseScheduleCard(
                                 item = doseItem,
+                                isDoseTimeReached = isDoseTimeReached,
+                                isAlternateShade = index % 2 == 1,
                                 showMemberBadge = isAllMembers,
                                 onToggleTaken = { onToggleDoseTaken(doseItem) },
                                 onSkip = { onMarkDoseSkipped(doseItem) },
@@ -344,13 +422,14 @@ fun TodayScreen(
 private fun EmptyDoseFilterCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    subtitle: String
+    subtitle: String,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -375,6 +454,16 @@ private fun EmptyDoseFilterCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (actionLabel != null && onActionClick != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onActionClick,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("empty_show_all_doses_button")
+                ) {
+                    Text(actionLabel)
+                }
+            }
         }
     }
 }
@@ -385,7 +474,8 @@ private fun AdherenceHeroCard(
     patientName: String,
     dateLabel: String,
     takenCount: Int,
-    totalCount: Int
+    totalCount: Int,
+    onOpenHistory: () -> Unit
 ) {
     val progressTarget = if (totalCount > 0) takenCount.toFloat() / totalCount.toFloat() else 0f
     val animatedProgress by animateFloatAsState(
@@ -394,10 +484,14 @@ private fun AdherenceHeroCard(
         label = "adherenceProgress"
     )
     val displaySubName = patientName.trim().ifBlank { "Patient" }
+    val dark = isSystemInDarkTheme()
+    val heroStart = if (dark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
+    val heroEnd = if (dark) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.tertiary
+    val heroTextColor = if (dark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
 
     Card(
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
+        colors = CardDefaults.cardColors(containerColor = heroStart),
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
@@ -406,9 +500,9 @@ private fun AdherenceHeroCard(
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)
+                            heroStart,
+                            heroStart.copy(alpha = 0.92f),
+                            heroEnd
                         )
                     )
                 )
@@ -423,23 +517,23 @@ private fun AdherenceHeroCard(
                     Text(
                         text = dateLabel,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                        color = heroTextColor.copy(alpha = 0.85f)
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = greeting,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                        fontWeight = FontWeight.Medium,
+                        color = heroTextColor.copy(alpha = 0.90f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = displaySubName,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.94f),
+                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 29.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = heroTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -449,13 +543,21 @@ private fun AdherenceHeroCard(
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(
+                            onClickLabel = "Open History",
+                            onClick = onOpenHistory
+                        )
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("today_progress_chart_button")
                 ) {
                     Text(
                         text = "Today",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.92f)
+                        color = heroTextColor.copy(alpha = 0.92f)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(
@@ -465,8 +567,8 @@ private fun AdherenceHeroCard(
                         CircularProgressIndicator(
                             progress = { animatedProgress },
                             modifier = Modifier.fillMaxSize(),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
+                            color = heroTextColor,
+                            trackColor = heroTextColor.copy(alpha = 0.22f),
                             strokeWidth = 6.5.dp,
                             strokeCap = StrokeCap.Round
                         )
@@ -474,7 +576,7 @@ private fun AdherenceHeroCard(
                             text = if (totalCount == 0) "0%" else "${(animatedProgress * 100).toInt()}%",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = heroTextColor
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -482,7 +584,7 @@ private fun AdherenceHeroCard(
                         text = "$takenCount of $totalCount",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.95f)
+                        color = heroTextColor.copy(alpha = 0.95f)
                     )
                 }
             }
@@ -557,75 +659,236 @@ private fun SlotFilterRow(
     selectedFilter: TodayDoseFilter,
     onSelectFilter: (TodayDoseFilter) -> Unit,
     pendingDoses: List<ScheduledDoseItem>,
-    takenCount: Int
+    takenCount: Int,
+    showTillNowOnly: Boolean,
+    onToggleTillNowOnly: (Boolean) -> Unit
 ) {
     val dark = isSystemInDarkTheme()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        FilterChip(
-            selected = selectedFilter == TodayDoseFilter.All,
-            onClick = { onSelectFilter(TodayDoseFilter.All) },
-            label = { Text("All (${pendingDoses.size})") },
-            colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-            ),
-            modifier = Modifier.testTag("filter_all")
-        )
-        TimeSlot.entries.forEach { slot ->
-            val count = pendingDoses.count { it.slot == slot }
-            val style = rememberSlotVisualStyle(slot)
-            val isSelected = selectedFilter is TodayDoseFilter.Slot && selectedFilter.slot == slot
-            FilterChip(
-                selected = isSelected,
-                onClick = {
-                    onSelectFilter(
-                        if (isSelected) TodayDoseFilter.All else TodayDoseFilter.Slot(slot)
+    var slotMenuExpanded by remember { mutableStateOf(false) }
+
+    val selectedSlot = (selectedFilter as? TodayDoseFilter.Slot)?.slot
+    val selectedSlotStyle = selectedSlot?.let { rememberSlotVisualStyle(it) }
+    val isDropdownFilterActive = selectedFilter != TodayDoseFilter.Taken
+    val dropdownLabel = if (selectedSlot != null) {
+        val count = pendingDoses.count { it.slot == selectedSlot }
+        "${selectedSlot.displayName} ($count)"
+    } else {
+        "All (${pendingDoses.size})"
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .widthIn(min = maxWidth),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    FilterChip(
+                        selected = isDropdownFilterActive,
+                        onClick = { slotMenuExpanded = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = selectedSlotStyle?.icon ?: Icons.Filled.FilterList,
+                                contentDescription = null,
+                                tint = when {
+                                    selectedSlotStyle != null -> selectedSlotStyle.accent
+                                    isDropdownFilterActive -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = if (slotMenuExpanded) {
+                                    Icons.Filled.KeyboardArrowUp
+                                } else {
+                                    Icons.Filled.KeyboardArrowDown
+                                },
+                                contentDescription = "Choose time slot filter",
+                                tint = when {
+                                    selectedSlotStyle != null -> selectedSlotStyle.accent
+                                    isDropdownFilterActive -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = { Text(dropdownLabel) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = selectedSlotStyle?.container
+                                ?: MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = selectedSlotStyle?.accent
+                                ?: MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier.testTag("slot_filter_dropdown")
                     )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = style.icon,
-                        contentDescription = null,
-                        tint = if (isSelected) style.accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = { Text("${slot.displayName} ($count)") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = style.container,
-                    selectedLabelColor = style.accent
-                ),
-                modifier = Modifier.testTag("filter_${slot.name.lowercase()}")
-            )
+
+                    DropdownMenu(
+                        expanded = slotMenuExpanded,
+                        onDismissRequest = { slotMenuExpanded = false }
+                    ) {
+                        val isAllSelected = selectedFilter == TodayDoseFilter.All
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "All (${pendingDoses.size})",
+                                    fontWeight = if (isAllSelected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.FilterList,
+                                    contentDescription = null,
+                                    tint = if (isAllSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = if (isAllSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            onClick = {
+                                onSelectFilter(TodayDoseFilter.All)
+                                slotMenuExpanded = false
+                            },
+                            modifier = Modifier.testTag("filter_all")
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                        TimeSlot.entries.forEach { slot ->
+                            val count = pendingDoses.count { it.slot == slot }
+                            val style = rememberSlotVisualStyle(slot)
+                            val isSelected = selectedSlot == slot
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${slot.displayName} ($count)",
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = style.icon,
+                                        contentDescription = null,
+                                        tint = style.accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = "Selected",
+                                            tint = style.accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    onSelectFilter(TodayDoseFilter.Slot(slot))
+                                    slotMenuExpanded = false
+                                },
+                                modifier = Modifier.testTag("filter_${slot.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                val isTakenSelected = selectedFilter == TodayDoseFilter.Taken
+                val takenAccent = if (dark) SuccessGreenDark else SuccessGreen
+                FilterChip(
+                    selected = isTakenSelected,
+                    onClick = {
+                        onSelectFilter(
+                            if (isTakenSelected) TodayDoseFilter.All else TodayDoseFilter.Taken
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = if (isTakenSelected) takenAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Taken ($takenCount)") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = if (dark) SuccessContainerDark else SuccessContainerLight,
+                        selectedLabelColor = takenAccent
+                    ),
+                    modifier = Modifier.testTag("filter_taken")
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (showTillNowOnly) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onToggleTillNowOnly(true) }
+                            .testTag("toggle_till_now")
+                    ) {
+                        Text(
+                            text = "Till Now",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (showTillNowOnly) FontWeight.Bold else FontWeight.Medium,
+                            color = if (showTillNowOnly) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (!showTillNowOnly) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onToggleTillNowOnly(false) }
+                            .testTag("toggle_all_doses")
+                    ) {
+                        Text(
+                            text = "All",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (!showTillNowOnly) FontWeight.Bold else FontWeight.Medium,
+                            color = if (!showTillNowOnly) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
-        val isTakenSelected = selectedFilter == TodayDoseFilter.Taken
-        FilterChip(
-            selected = isTakenSelected,
-            onClick = {
-                onSelectFilter(
-                    if (isTakenSelected) TodayDoseFilter.All else TodayDoseFilter.Taken
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint = if (isTakenSelected) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-            },
-            label = { Text("Taken ($takenCount)") },
-            colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = if (dark) SuccessContainerDark else SuccessContainerLight,
-                selectedLabelColor = SuccessGreen
-            ),
-            modifier = Modifier.testTag("filter_taken")
-        )
     }
 }
 
@@ -682,6 +945,7 @@ private fun SlotSectionHeader(
 private fun TakenSectionHeader(takenCount: Int) {
     val dark = isSystemInDarkTheme()
     val container = if (dark) SuccessContainerDark else SuccessContainerLight
+    val takenAccent = if (dark) SuccessGreenDark else SuccessGreen
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -701,7 +965,7 @@ private fun TakenSectionHeader(takenCount: Int) {
                 Icon(
                     imageVector = Icons.Filled.CheckCircle,
                     contentDescription = "Taken",
-                    tint = SuccessGreen,
+                    tint = takenAccent,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -720,7 +984,7 @@ private fun TakenSectionHeader(takenCount: Int) {
             Text(
                 text = "$takenCount taken",
                 style = MaterialTheme.typography.labelMedium,
-                color = SuccessGreen,
+                color = takenAccent,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }
@@ -730,6 +994,8 @@ private fun TakenSectionHeader(takenCount: Int) {
 @Composable
 private fun DoseScheduleCard(
     item: ScheduledDoseItem,
+    isDoseTimeReached: Boolean,
+    isAlternateShade: Boolean,
     showMemberBadge: Boolean,
     onToggleTaken: () -> Unit,
     onSkip: () -> Unit,
@@ -737,23 +1003,22 @@ private fun DoseScheduleCard(
 ) {
     val slotStyle = rememberSlotVisualStyle(item.slot)
     val dark = isSystemInDarkTheme()
+    val takenAccent = if (dark) SuccessGreenDark else SuccessGreen
+    val isTakeEnabled = item.isTaken || isDoseTimeReached
+    val targetBg = when {
+        item.isTaken && dark -> if (isAlternateShade) SuccessContainerAltDark else SuccessContainerDark
+        item.isTaken -> if (isAlternateShade) SuccessContainerAltLight else SuccessContainerLight
+        dark -> if (isAlternateShade) MedCardDarkOdd else MedCardDarkEven
+        else -> if (isAlternateShade) MedCardLightOdd else MedCardLightEven
+    }
     val takenBg by animateColorAsState(
-        targetValue = if (item.isTaken) {
-            if (dark) SuccessContainerDark else SuccessContainerLight
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
+        targetValue = targetBg,
         label = "doseCardBg"
     )
-
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = takenBg),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (item.isTaken) SuccessGreen.copy(alpha = 0.4f)
-            else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-        ),
+        border = null,
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onEdit() }
@@ -769,7 +1034,7 @@ private fun DoseScheduleCard(
                         .size(46.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            if (item.isTaken) SuccessGreen.copy(alpha = 0.16f)
+                            if (item.isTaken) takenAccent.copy(alpha = 0.16f)
                             else slotStyle.container
                         ),
                     contentAlignment = Alignment.Center
@@ -777,7 +1042,7 @@ private fun DoseScheduleCard(
                     Icon(
                         imageVector = if (item.isTaken) Icons.Filled.CheckCircle else item.medicine.formIconCategory().iconVector(),
                         contentDescription = item.medicine.formDisplayName(),
-                        tint = if (item.isTaken) SuccessGreen else slotStyle.accent,
+                        tint = if (item.isTaken) takenAccent else slotStyle.accent,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -804,17 +1069,20 @@ private fun DoseScheduleCard(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Button(
-                    onClick = onToggleTaken,
+                    onClick = { if (isTakeEnabled) onToggleTaken() },
+                    enabled = isTakeEnabled,
                     shape = RoundedCornerShape(14.dp),
                     colors = if (item.isTaken) {
                         ButtonDefaults.buttonColors(
                             containerColor = SuccessGreen,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            contentColor = androidx.compose.ui.graphics.Color.White
                         )
                     } else {
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                         )
                     },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -830,6 +1098,14 @@ private fun DoseScheduleCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Taken", style = MaterialTheme.typography.labelLarge)
+                    } else if (!isDoseTimeReached) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Locked until ${item.formattedTime}",
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Take", style = MaterialTheme.typography.labelLarge)
                     } else {
                         Text("Take", style = MaterialTheme.typography.labelLarge)
                     }
@@ -921,14 +1197,18 @@ private fun DoseScheduleCard(
 
                 if (!item.isTaken && !item.isSkipped) {
                     TextButton(
-                        onClick = onSkip,
+                        onClick = { if (isDoseTimeReached) onSkip() },
+                        enabled = isDoseTimeReached,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        ),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.testTag("skip_dose_button_${item.slot.name.lowercase()}_${item.medicine.id}")
                     ) {
                         Text(
                             text = "Skip",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelMedium
                         )
                     }
                 } else if (item.isSkipped) {
@@ -955,6 +1235,7 @@ private fun DoseScheduleCard(
 @Composable
 private fun TodaysNextDoseActiveCard(
     nextDose: ScheduledDoseItem?,
+    currentMinutes: Int,
     allDosesCount: Int,
     showMemberBadge: Boolean,
     onMarkTaken: (ScheduledDoseItem) -> Unit,
@@ -963,8 +1244,7 @@ private fun TodaysNextDoseActiveCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
-        tonalElevation = 3.dp,
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("todays_next_dose_card")
@@ -1023,6 +1303,7 @@ private fun TodaysNextDoseActiveCard(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 if (nextDose != null) {
+                    val isNextDoseTimeReached = currentMinutes >= (nextDose.hour * 60 + nextDose.minute)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1043,18 +1324,25 @@ private fun TodaysNextDoseActiveCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${nextDose.medicine.dosage} • ${nextDose.mealRelation.displayName}",
+                                text = if (isNextDoseTimeReached) {
+                                    "${nextDose.medicine.dosage} • ${nextDose.mealRelation.displayName}"
+                                } else {
+                                    "${nextDose.medicine.dosage} • Unlocks at ${nextDose.formattedTime}"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Button(
-                            onClick = { onMarkTaken(nextDose) },
+                            onClick = { if (isNextDoseTimeReached) onMarkTaken(nextDose) },
+                            enabled = isNextDoseTimeReached,
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                             ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -1062,8 +1350,8 @@ private fun TodaysNextDoseActiveCard(
                                 .testTag("next_dose_take_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
+                                imageVector = if (isNextDoseTimeReached) Icons.Filled.Check else Icons.Filled.Lock,
+                                contentDescription = if (isNextDoseTimeReached) null else "Locked until ${nextDose.formattedTime}",
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -1102,8 +1390,7 @@ private fun TodaysNextDoseEmptyCard(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("todays_next_dose_card")

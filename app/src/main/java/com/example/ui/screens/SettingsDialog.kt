@@ -1,13 +1,19 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,20 +21,33 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationCity
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,18 +56,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.model.GenderOption
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.model.IndiaLocations
 import com.example.model.TimeSlot
 import com.example.model.UserProfile
+import com.example.model.formatDateKeyDmy
 import com.example.model.formatTime12h
+import com.example.model.normalizePhoneDigits
+import com.example.model.utcMillisToDateKey
+import com.example.ui.components.GenderDropdownField
 import com.example.ui.components.MedTimePickerDialog
+import com.example.ui.components.SearchableDropdownField
+import com.example.ui.components.medtymOutlinedFieldColors
 import com.example.ui.components.rememberSlotVisualStyle
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsDialog(
     userProfile: UserProfile,
@@ -87,7 +116,9 @@ fun SettingsDialog(
     var dob by remember(userProfile) { mutableStateOf(userProfile.dob) }
     var state by remember(userProfile) { mutableStateOf(userProfile.state) }
     var city by remember(userProfile) { mutableStateOf(userProfile.city) }
-    var phone by remember(userProfile) { mutableStateOf(userProfile.phone) }
+    var phone by remember(userProfile) { mutableStateOf(normalizePhoneDigits(userProfile.phone).take(10)) }
+    val availableCities = remember(state) { IndiaLocations.citiesForState(state) }
+
     var morningHour by remember(userProfile) { mutableIntStateOf(userProfile.morningHour) }
     var morningMinute by remember(userProfile) { mutableIntStateOf(userProfile.morningMinute) }
     var afternoonHour by remember(userProfile) { mutableIntStateOf(userProfile.afternoonHour) }
@@ -97,7 +128,45 @@ fun SettingsDialog(
     var nightHour by remember(userProfile) { mutableIntStateOf(userProfile.nightHour) }
     var nightMinute by remember(userProfile) { mutableIntStateOf(userProfile.nightMinute) }
 
+    // Locked by default; tapping a field's edit icon unlocks only that field
+    var unlockedFields by remember { mutableStateOf(emptySet<String>()) }
+    var showDobPicker by remember { mutableStateOf(false) }
     var activePickerSlot by remember { mutableStateOf<TimeSlot?>(null) }
+
+    fun toggleUnlock(fieldKey: String) {
+        unlockedFields = if (fieldKey in unlockedFields) {
+            unlockedFields - fieldKey
+        } else {
+            unlockedFields + fieldKey
+        }
+    }
+
+    if (showDobPicker) {
+        val datePickerState = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showDobPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val selectedMillis = datePickerState.selectedDateMillis
+                        if (selectedMillis != null) {
+                            dob = formatDateKeyDmy(utcMillisToDateKey(selectedMillis))
+                        }
+                        showDobPicker = false
+                    }
+                ) {
+                    Text("OK")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDobPicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 
     activePickerSlot?.let { slot ->
         val (h, m) = when (slot) {
@@ -135,253 +204,372 @@ fun SettingsDialog(
         )
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Patient Profile & Defaults",
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Private Cloud Sync Active",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        if (accountUsername.isNotBlank()) {
-                            Text(
-                                text = "@$accountUsername",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (accountEmail.isNotBlank()) {
-                            Text(
-                                text = accountEmail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { if (it.length <= 60) displayName = it },
-                    label = { Text("Display Name") },
-                    placeholder = { Text("Patient") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 4.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+                .testTag("profile_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Frozen Top Header
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("patient_name_input")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = firstName,
-                        onValueChange = { if (it.length <= 40) firstName = it },
-                        label = { Text("First Name") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = lastName,
-                        onValueChange = { if (it.length <= 40) lastName = it },
-                        label = { Text("Last Name") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GenderOption.entries.forEach { option ->
-                        FilterChip(
-                            selected = gender.equals(option.displayName, ignoreCase = true),
-                            onClick = { gender = option.displayName },
-                            label = { Text(option.displayName) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = dob,
-                        onValueChange = { if (it.length <= 10) dob = it },
-                        label = { Text("DOB (dd-mm-yyyy)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = { if (it.length <= 15) phone = it },
-                        label = { Text("Phone No") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = state,
-                        onValueChange = { if (it.length <= 50) state = it },
-                        label = { Text("State") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = city,
-                        onValueChange = { if (it.length <= 50) city = it },
-                        label = { Text("City") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Text(
-                    text = "Default Reminder Times",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                DefaultTimeRow(
-                    slot = TimeSlot.MORNING,
-                    hour = morningHour,
-                    minute = morningMinute,
-                    onClick = { activePickerSlot = TimeSlot.MORNING }
-                )
-                DefaultTimeRow(
-                    slot = TimeSlot.AFTERNOON,
-                    hour = afternoonHour,
-                    minute = afternoonMinute,
-                    onClick = { activePickerSlot = TimeSlot.AFTERNOON }
-                )
-                DefaultTimeRow(
-                    slot = TimeSlot.EVENING,
-                    hour = eveningHour,
-                    minute = eveningMinute,
-                    onClick = { activePickerSlot = TimeSlot.EVENING }
-                )
-                DefaultTimeRow(
-                    slot = TimeSlot.NIGHT,
-                    hour = nightHour,
-                    minute = nightMinute,
-                    onClick = { activePickerSlot = TimeSlot.NIGHT }
-                )
-
-                Button(
-                    onClick = {
-                        onSaveSettings(
-                            displayName,
-                            firstName,
-                            lastName,
-                            gender,
-                            dob,
-                            state,
-                            city,
-                            phone,
-                            morningHour,
-                            morningMinute,
-                            afternoonHour,
-                            afternoonMinute,
-                            eveningHour,
-                            eveningMinute,
-                            nightHour,
-                            nightMinute
-                        )
-                    },
-                    enabled = !isSaving,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("save_default_times_button")
-                ) {
-                    Text(if (isSaving) "Saving..." else "Save Settings")
-                }
-
-                HorizontalDivider()
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                        .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Alert Notifications",
-                            style = MaterialTheme.typography.titleSmall
+                            text = "My Profile",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (hasNotificationPermission) "Enabled" else "Permission needed",
+                            text = "Tap the edit icon beside any detail to update it",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (!hasNotificationPermission) {
-                        TextButton(onClick = onRequestNotificationPermission) {
-                            Text("Enable")
-                        }
-                    } else {
+                    IconButton(onClick = onDismiss) {
                         Icon(
-                            imageVector = Icons.Filled.NotificationsActive,
-                            contentDescription = "Notifications enabled",
-                            tint = MaterialTheme.colorScheme.primary
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close profile"
                         )
                     }
                 }
 
-                if (!canScheduleExactAlarms) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                // Scrollable Body
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Private Cloud Account",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (accountUsername.isNotBlank()) {
+                                Text(
+                                    text = "@$accountUsername",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (accountEmail.isNotBlank()) {
+                                Text(
+                                    text = accountEmail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    LockedProfileTextField(
+                        value = displayName,
+                        onValueChange = { if (it.length <= 60) displayName = it },
+                        label = "Display Name",
+                        placeholder = "Patient",
+                        leadingIcon = Icons.Filled.Person,
+                        isUnlocked = "displayName" in unlockedFields,
+                        onToggleLock = { toggleUnlock("displayName") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        testTag = "patient_name_input"
+                    )
+
+                    LockedProfileTextField(
+                        value = firstName,
+                        onValueChange = { if (it.length <= 40) firstName = it },
+                        label = "First Name",
+                        placeholder = "Enter first name",
+                        leadingIcon = Icons.Filled.Person,
+                        isUnlocked = "firstName" in unlockedFields,
+                        onToggleLock = { toggleUnlock("firstName") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        testTag = "profile_first_name_input"
+                    )
+
+                    LockedProfileTextField(
+                        value = lastName,
+                        onValueChange = { if (it.length <= 40) lastName = it },
+                        label = "Last Name",
+                        placeholder = "Enter last name",
+                        leadingIcon = Icons.Filled.Person,
+                        isUnlocked = "lastName" in unlockedFields,
+                        onToggleLock = { toggleUnlock("lastName") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        testTag = "profile_last_name_input"
+                    )
+
+                    val genderUnlocked = "gender" in unlockedFields
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GenderDropdownField(
+                            selectedGender = gender,
+                            onGenderSelected = { gender = it },
+                            enabled = true,
+                            isLocked = !genderUnlocked,
+                            leadingIcon = Icons.Filled.Badge,
+                            testTag = "settings_gender_input",
+                            modifier = Modifier.weight(1f)
+                        )
+                        FieldEditLockButton(
+                            fieldLabel = "Gender",
+                            isUnlocked = genderUnlocked,
+                            onClick = { toggleUnlock("gender") },
+                            testTag = "edit_profile_gender_button"
+                        )
+                    }
+
+                    val dobUnlocked = "dob" in unlockedFields
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = dob,
+                            onValueChange = { raw ->
+                                if (dobUnlocked) {
+                                    val cleaned = raw.filter { it.isDigit() || it == '-' }
+                                    if (cleaned.length <= 10) dob = cleaned
+                                }
+                            },
+                            readOnly = !dobUnlocked,
+                            label = { Text("DOB (dd-mm-yyyy)") },
+                            leadingIcon = {
+                                Icon(imageVector = Icons.Filled.CalendarMonth, contentDescription = null)
+                            },
+                            trailingIcon = if (dobUnlocked) {
+                                {
+                                    IconButton(onClick = { showDobPicker = true }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CalendarMonth,
+                                            contentDescription = "Pick DOB"
+                                        )
+                                    }
+                                }
+                            } else {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = "Locked",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            },
+                            colors = medtymOutlinedFieldColors(isLocked = !dobUnlocked),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_dob_input")
+                        )
+                        FieldEditLockButton(
+                            fieldLabel = "Date of birth",
+                            isUnlocked = dobUnlocked,
+                            onClick = { toggleUnlock("dob") },
+                            testTag = "edit_profile_dob_button"
+                        )
+                    }
+
+                    val phoneUnlocked = "phone" in unlockedFields
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = phone,
+                            onValueChange = { raw ->
+                                if (phoneUnlocked) {
+                                    val digitsOnly = raw.filter { it.isDigit() }
+                                    if (digitsOnly.length <= 10) phone = digitsOnly
+                                }
+                            },
+                            readOnly = !phoneUnlocked,
+                            label = { Text("Mobile Number") },
+                            prefix = { Text("+91 ") },
+                            supportingText = if (phoneUnlocked) {
+                                { Text("${phone.length}/10 digits") }
+                            } else null,
+                            leadingIcon = {
+                                Icon(imageVector = Icons.Filled.Phone, contentDescription = null)
+                            },
+                            trailingIcon = if (!phoneUnlocked) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = "Locked",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            colors = medtymOutlinedFieldColors(isLocked = !phoneUnlocked),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_phone_input")
+                        )
+                        FieldEditLockButton(
+                            fieldLabel = "Mobile number",
+                            isUnlocked = phoneUnlocked,
+                            onClick = { toggleUnlock("phone") },
+                            testTag = "edit_profile_phone_button"
+                        )
+                    }
+
+                    val stateUnlocked = "state" in unlockedFields
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SearchableDropdownField(
+                            value = state,
+                            options = IndiaLocations.allStates,
+                            onOptionSelected = { selectedState ->
+                                state = selectedState
+                                if (city.isNotBlank() &&
+                                    !IndiaLocations.citiesForState(selectedState).any {
+                                        it.equals(city, ignoreCase = true)
+                                    }
+                                ) {
+                                    city = ""
+                                }
+                            },
+                            label = "State",
+                            placeholder = "Select Indian state or UT",
+                            dialogTitle = "Select State / UT",
+                            searchPlaceholder = "Search Indian state...",
+                            emptyMessage = "No matching state found",
+                            enabled = true,
+                            isLocked = !stateUnlocked,
+                            leadingIcon = Icons.Filled.LocationOn,
+                            testTag = "settings_state_input",
+                            modifier = Modifier.weight(1f)
+                        )
+                        FieldEditLockButton(
+                            fieldLabel = "State",
+                            isUnlocked = stateUnlocked,
+                            onClick = { toggleUnlock("state") },
+                            testTag = "edit_profile_state_button"
+                        )
+                    }
+
+                    val cityUnlocked = "city" in unlockedFields
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SearchableDropdownField(
+                            value = city,
+                            options = availableCities,
+                            onOptionSelected = { city = it },
+                            label = "City",
+                            placeholder = if (state.isBlank()) "Select state first" else "Select city in $state",
+                            dialogTitle = if (state.isBlank()) "Select City" else "Cities in $state",
+                            searchPlaceholder = "Search city...",
+                            emptyMessage = "No matching city found",
+                            enabled = state.isNotBlank(),
+                            isLocked = !cityUnlocked,
+                            leadingIcon = Icons.Filled.LocationCity,
+                            testTag = "settings_city_input",
+                            modifier = Modifier.weight(1f)
+                        )
+                        FieldEditLockButton(
+                            fieldLabel = "City",
+                            isUnlocked = cityUnlocked,
+                            onClick = { toggleUnlock("city") },
+                            testTag = "edit_profile_city_button"
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                    Text(
+                        text = "Default Reminder Times",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    DefaultTimeRow(
+                        slot = TimeSlot.MORNING,
+                        hour = morningHour,
+                        minute = morningMinute,
+                        onClick = { activePickerSlot = TimeSlot.MORNING }
+                    )
+                    DefaultTimeRow(
+                        slot = TimeSlot.AFTERNOON,
+                        hour = afternoonHour,
+                        minute = afternoonMinute,
+                        onClick = { activePickerSlot = TimeSlot.AFTERNOON }
+                    )
+                    DefaultTimeRow(
+                        slot = TimeSlot.EVENING,
+                        hour = eveningHour,
+                        minute = eveningMinute,
+                        onClick = { activePickerSlot = TimeSlot.EVENING }
+                    )
+                    DefaultTimeRow(
+                        slot = TimeSlot.NIGHT,
+                        hour = nightHour,
+                        minute = nightMinute,
+                        onClick = { activePickerSlot = TimeSlot.NIGHT }
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -389,49 +577,224 @@ fun SettingsDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Exact Alarm Timing",
+                                text = "Alert Notifications",
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Allow exact schedule timing",
+                                text = if (hasNotificationPermission) "Enabled" else "Permission needed",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        TextButton(onClick = onRequestExactAlarmPermission) {
-                            Text("Allow")
+                        if (!hasNotificationPermission) {
+                            TextButton(onClick = onRequestNotificationPermission) {
+                                Text("Enable")
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = "Notifications enabled",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
+                    }
+
+                    if (!canScheduleExactAlarms) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Exact Alarm Timing",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "Allow exact schedule timing",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = onRequestExactAlarmPermission) {
+                                Text("Allow")
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onLogout,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("logout_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Sign Out")
                     }
                 }
 
-                HorizontalDivider()
-
-                OutlinedButton(
-                    onClick = onLogout,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("logout_button")
+                // Frozen Bottom Bar (Always in frame)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Logout,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign Out")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            enabled = !isSaving,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            onClick = {
+                                onSaveSettings(
+                                    displayName,
+                                    firstName,
+                                    lastName,
+                                    gender,
+                                    dob,
+                                    state,
+                                    city,
+                                    phone,
+                                    morningHour,
+                                    morningMinute,
+                                    afternoonHour,
+                                    afternoonMinute,
+                                    eveningHour,
+                                    eveningMinute,
+                                    nightHour,
+                                    nightMinute
+                                )
+                            },
+                            enabled = !isSaving,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .heightIn(min = 48.dp)
+                                .testTag("save_default_times_button")
+                        ) {
+                            Text(if (isSaving) "Saving..." else "Save")
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Done")
-            }
         }
-    )
+    }
+}
+
+@Composable
+private fun LockedProfileTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    leadingIcon: ImageVector,
+    isUnlocked: Boolean,
+    onToggleLock: () -> Unit,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { if (isUnlocked) onValueChange(it) },
+            readOnly = !isUnlocked,
+            label = { Text(label) },
+            placeholder = { Text(placeholder) },
+            leadingIcon = {
+                Icon(imageVector = leadingIcon, contentDescription = null)
+            },
+            trailingIcon = if (!isUnlocked) {
+                {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = "Locked",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else null,
+            colors = medtymOutlinedFieldColors(isLocked = !isUnlocked),
+            singleLine = true,
+            keyboardOptions = keyboardOptions,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .testTag(testTag)
+        )
+        FieldEditLockButton(
+            fieldLabel = label,
+            isUnlocked = isUnlocked,
+            onClick = onToggleLock,
+            testTag = "edit_$testTag"
+        )
+    }
+}
+
+@Composable
+private fun FieldEditLockButton(
+    fieldLabel: String,
+    isUnlocked: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isUnlocked) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isUnlocked) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier.size(48.dp)
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag(testTag)
+        ) {
+            Icon(
+                imageVector = if (isUnlocked) Icons.Filled.Check else Icons.Filled.Edit,
+                contentDescription = if (isUnlocked) "Done editing $fieldLabel" else "Edit $fieldLabel",
+                tint = if (isUnlocked) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -444,7 +807,7 @@ private fun DefaultTimeRow(
     val style = rememberSlotVisualStyle(slot)
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = style.container.copy(alpha = 0.55f),
+        color = style.container.copy(alpha = 0.65f),
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -479,6 +842,13 @@ private fun DefaultTimeRow(
                     text = formatTime12h(hour, minute),
                     style = MaterialTheme.typography.labelMedium,
                     color = style.accent
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = "Edit ${slot.displayName} time",
+                    tint = style.accent,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }

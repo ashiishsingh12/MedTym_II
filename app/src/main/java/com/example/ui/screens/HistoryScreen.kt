@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,7 +42,14 @@ import com.example.model.DoseLog
 import com.example.model.DoseStatus
 import com.example.model.formatDisplayDate
 import com.example.ui.components.rememberSlotVisualStyle
+import com.example.ui.theme.MedCardBorderDarkOdd
+import com.example.ui.theme.MedCardBorderLightOdd
+import com.example.ui.theme.MedCardDarkEven
+import com.example.ui.theme.MedCardDarkOdd
+import com.example.ui.theme.MedCardLightEven
+import com.example.ui.theme.MedCardLightOdd
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.SuccessGreenDark
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,7 +95,6 @@ fun HistoryScreen(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -125,9 +132,13 @@ fun HistoryScreen(
                         modifier = Modifier.padding(top = 4.dp)
                     )
                 }
-                items(items = logsForDate, key = { it.id.ifBlank { "${it.dateKey}_${it.slot}_${it.medicineId}" } }) { log ->
+                itemsIndexed(
+                    items = logsForDate,
+                    key = { _, it -> it.id.ifBlank { "${it.dateKey}_${it.slot}_${it.medicineId}" } }
+                ) { index, log ->
                     DoseHistoryRow(
                         log = log,
+                        isAlternateShade = index % 2 == 1,
                         showMemberBadge = showMemberBadge
                     )
                 }
@@ -141,7 +152,7 @@ private fun WeeklyAdherenceCard(weeklySummary: List<DayAdherenceSummary>) {
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -209,11 +220,13 @@ private fun WeeklyAdherenceCard(weeklySummary: List<DayAdherenceSummary>) {
 @Composable
 private fun DoseHistoryRow(
     log: DoseLog,
+    isAlternateShade: Boolean,
     showMemberBadge: Boolean
 ) {
     val slot = log.slotEnum()
     val slotStyle = rememberSlotVisualStyle(slot)
     val isTaken = log.statusEnum() == DoseStatus.TAKEN
+    val dark = isSystemInDarkTheme()
     val loggedTimeText = remember(log.takenAtEpochMillis) {
         if (log.takenAtEpochMillis > 0L) {
             SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(log.takenAtEpochMillis))
@@ -221,11 +234,16 @@ private fun DoseHistoryRow(
             log.scheduledTimeLabel
         }
     }
+    val rowBg = if (dark) {
+        if (isAlternateShade) MedCardDarkOdd else MedCardDarkEven
+    } else {
+        if (isAlternateShade) MedCardLightOdd else MedCardLightEven
+    }
+    val takenAccent = if (dark) SuccessGreenDark else SuccessGreen
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        color = rowBg,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -237,7 +255,7 @@ private fun DoseHistoryRow(
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isTaken) SuccessGreen.copy(alpha = 0.14f)
+                        if (isTaken) takenAccent.copy(alpha = 0.16f)
                         else MaterialTheme.colorScheme.secondaryContainer
                     ),
                 contentAlignment = Alignment.Center
@@ -245,7 +263,7 @@ private fun DoseHistoryRow(
                 Icon(
                     imageVector = if (isTaken) Icons.Filled.CheckCircle else Icons.Filled.RemoveCircleOutline,
                     contentDescription = if (isTaken) "Taken" else "Skipped",
-                    tint = if (isTaken) SuccessGreen else MaterialTheme.colorScheme.secondary,
+                    tint = if (isTaken) takenAccent else MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -279,7 +297,7 @@ private fun DoseHistoryRow(
                     Text(
                         text = if (isTaken) "Taken" else "Skipped",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isTaken) SuccessGreen else MaterialTheme.colorScheme.secondary,
+                        color = if (isTaken) takenAccent else MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }

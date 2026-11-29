@@ -11,7 +11,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,8 +39,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
@@ -41,11 +51,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Today
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Today
@@ -55,8 +64,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,13 +92,16 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +120,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.MedicationRepository
+import com.example.data.auth.REQUIRE_EMAIL_VERIFICATION
 import com.example.data.auth.authStateFlow
 import com.example.data.auth.signOutWithCleanup
 import com.example.model.FamilyMember
@@ -115,12 +128,15 @@ import com.example.model.Medicine
 import com.example.model.TimeSlot
 import com.example.notifications.MedicationNotificationHelper
 import com.example.notifications.MedicationReminderScheduler
+import com.example.ui.components.medtymOutlinedFieldColors
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.MedicineEditorSheet
 import com.example.ui.screens.MedicinesScreen
+import com.example.ui.screens.MedtymSplashScreen
 import com.example.ui.screens.SettingsDialog
 import com.example.ui.screens.TodayScreen
+import com.example.ui.screens.VerifyEmailScreen
 import com.example.ui.theme.MedTimeTheme
 import com.example.ui.viewmodel.MedTimeViewModel
 import com.example.ui.viewmodel.UiState
@@ -131,6 +147,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 const val ROUTE_TODAY = "today"
 const val ROUTE_TIMETABLE = "timetable"
@@ -171,6 +188,11 @@ private val TopDestinations = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashScreenView ->
+                splashScreenView.remove()
+            }
+        }
         enableEdgeToEdge()
 
         val firebaseReady = try {
@@ -193,7 +215,29 @@ class MainActivity : ComponentActivity() {
                 if (!firebaseReady) {
                     FirebaseConfigErrorScreen()
                 } else {
-                    AppNavigation()
+                    var showStartupSplash by rememberSaveable { mutableStateOf(true) }
+                    var isContentReady by remember { mutableStateOf(false) }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AppNavigation(
+                            onContentReadyChanged = { ready ->
+                                isContentReady = ready
+                            }
+                        )
+                        AnimatedVisibility(
+                            visible = showStartupSplash,
+                            exit = fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 520,
+                                    easing = FastOutSlowInEasing
+                                )
+                            )
+                        ) {
+                            MedtymSplashScreen(
+                                isContentReady = isContentReady,
+                                onFinished = { showStartupSplash = false }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -230,7 +274,9 @@ private fun FirebaseConfigErrorScreen() {
 }
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    onContentReadyChanged: (Boolean) -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -251,6 +297,7 @@ fun AppNavigation() {
 
     val pair = initResult.getOrNull()
     if (pair == null) {
+        LaunchedEffect(Unit) { onContentReadyChanged(true) }
         FirebaseConfigErrorScreen()
         return
     }
@@ -259,25 +306,87 @@ fun AppNavigation() {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            db = db,
-            auth = auth,
-            onAuthSuccess = {}
-        )
-    } else {
-        key(user.uid) {
-            MedTimeMainApp(
-                currentUser = user,
-                db = db,
-                onSignOut = {
-                    signOutWithCleanup(
-                        appContext = context.applicationContext,
-                        auth = auth,
-                        scope = scope
+    var isEmailVerified by remember(user?.uid) {
+        mutableStateOf(!REQUIRE_EMAIL_VERIFICATION || user?.isEmailVerified == true)
+    }
+
+    LaunchedEffect(user?.uid) {
+        if (user != null) {
+            if (!REQUIRE_EMAIL_VERIFICATION) {
+                isEmailVerified = true
+            } else {
+                runCatching { user.reload().await() }
+                isEmailVerified = auth.currentUser?.isEmailVerified == true
+            }
+        } else {
+            isEmailVerified = false
+        }
+    }
+
+    val navStage = when {
+        user == null -> 0
+        REQUIRE_EMAIL_VERIFICATION && !isEmailVerified -> 1
+        else -> 2
+    }
+
+    LaunchedEffect(navStage) {
+        if (navStage != 2) {
+            onContentReadyChanged(true)
+        } else {
+            onContentReadyChanged(false)
+        }
+    }
+
+    Crossfade(
+        targetState = navStage,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "app_auth_stage_crossfade"
+    ) { stage ->
+        when (stage) {
+            0 -> {
+                AuthScreen(
+                    db = db,
+                    auth = auth,
+                    onEmailVerifiedLogin = {
+                        isEmailVerified = !REQUIRE_EMAIL_VERIFICATION || auth.currentUser?.isEmailVerified == true
+                    }
+                )
+            }
+
+            1 -> {
+                VerifyEmailScreen(
+                    email = user?.email.orEmpty(),
+                    auth = auth,
+                    onEmailVerified = {
+                        isEmailVerified = auth.currentUser?.isEmailVerified == true
+                    },
+                    onSignOut = {
+                        signOutWithCleanup(
+                            appContext = context.applicationContext,
+                            auth = auth,
+                            scope = scope
+                        )
+                    }
+                )
+            }
+
+            else -> {
+                val activeUser = user ?: return@Crossfade
+                key(activeUser.uid) {
+                    MedTimeMainApp(
+                        currentUser = activeUser,
+                        db = db,
+                        onDashboardReadyChanged = onContentReadyChanged,
+                        onSignOut = {
+                            signOutWithCleanup(
+                                appContext = context.applicationContext,
+                                auth = auth,
+                                scope = scope
+                            )
+                        }
                     )
                 }
-            )
+            }
         }
     }
 }
@@ -287,6 +396,7 @@ fun AppNavigation() {
 fun MedTimeMainApp(
     currentUser: FirebaseUser,
     db: FirebaseFirestore,
+    onDashboardReadyChanged: (Boolean) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -315,6 +425,10 @@ fun MedTimeMainApp(
 
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+
+    LaunchedEffect(dashboardState) {
+        onDashboardReadyChanged(dashboardState !is UiState.Loading)
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
@@ -384,6 +498,7 @@ fun MedTimeMainApp(
     var editingMedicine by remember { mutableStateOf<Medicine?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var profileMenuExpanded by remember { mutableStateOf(false) }
+    var memberDropdownExpanded by remember { mutableStateOf(false) }
     var showAddMemberDialog by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<FamilyMember?>(null) }
     var deletingMember by remember { mutableStateOf<FamilyMember?>(null) }
@@ -408,226 +523,394 @@ fun MedTimeMainApp(
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.Medication,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                ),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_medtime_foreground),
+                                    contentDescription = "Medtym app logo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                         }
                     },
                     actions = {
                         val successData = (dashboardState as? UiState.Success)?.data
-                        if (successData != null) {
-                            val activeLabel = if (successData.selectedMemberId == FamilyMember.ALL_ID) {
-                                "All Family"
-                            } else {
-                                successData.selectedMember?.name ?: "Self"
+                        val fullName = remember(successData?.userProfile, currentUser) {
+                            val profile = successData?.userProfile
+                            val combined = listOfNotNull(
+                                profile?.firstName?.trim()?.takeIf { it.isNotEmpty() },
+                                profile?.lastName?.trim()?.takeIf { it.isNotEmpty() }
+                            ).joinToString(" ")
+                            when {
+                                combined.isNotEmpty() -> combined
+                                !profile?.displayName.isNullOrBlank() &&
+                                    !profile?.displayName.equals("Patient", ignoreCase = true) ->
+                                    profile!!.displayName.trim()
+                                !currentUser.displayName.isNullOrBlank() -> currentUser.displayName!!.trim()
+                                !profile?.username.isNullOrBlank() -> profile!!.username.trim()
+                                else -> currentUser.email?.substringBefore("@").orEmpty().ifBlank { "User" }
                             }
-                            Box(modifier = Modifier.padding(end = 4.dp)) {
+                        }
+                        val initials = remember(fullName) {
+                            computeUserInitials(fullName)
+                        }
+                        val accountHandle = remember(successData?.userProfile, currentUser) {
+                            val username = successData?.userProfile?.username.orEmpty().trim()
+                            val email = successData?.userProfile?.email.orEmpty().ifBlank {
+                                currentUser.email.orEmpty()
+                            }.trim()
+                            when {
+                                username.isNotEmpty() && email.isNotEmpty() -> "@$username • $email"
+                                username.isNotEmpty() -> "@$username"
+                                email.isNotEmpty() -> email
+                                else -> "Signed in"
+                            }
+                        }
+                        val activeLabel = if (successData == null) {
+                            "Self"
+                        } else if (successData.selectedMemberId == FamilyMember.ALL_ID) {
+                            "All Family"
+                        } else {
+                            successData.selectedMember?.name ?: "Self"
+                        }
+
+                        Box(modifier = Modifier.padding(end = 8.dp)) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        memberDropdownExpanded = false
+                                        profileMenuExpanded = true
+                                    }
+                                    .testTag("user_avatar_menu_button")
+                            ) {
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
                                     border = BorderStroke(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                        width = 1.5.dp,
+                                        color = MaterialTheme.colorScheme.primaryContainer
                                     ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .clickable { profileMenuExpanded = true }
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("profile_switcher_dropdown")
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier.size(40.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = if (successData.selectedMemberId == FamilyMember.ALL_ID) {
-                                                Icons.Filled.Groups
-                                            } else {
-                                                Icons.Filled.Person
-                                            },
-                                            contentDescription = "Switch patient profile",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                    Box(contentAlignment = Alignment.Center) {
                                         Text(
-                                            text = activeLabel,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 108.dp)
+                                            text = initials,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
                                         )
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                        Icon(
-                                            imageVector = Icons.Filled.KeyboardArrowDown,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
+                                    }
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = profileMenuExpanded,
+                                onDismissRequest = {
+                                    profileMenuExpanded = false
+                                    memberDropdownExpanded = false
+                                },
+                                modifier = Modifier.widthIn(min = 264.dp, max = 312.dp)
+                            ) {
+                                // 1. Basic User Info Header
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier.size(42.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = initials,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fullName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = accountHandle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
 
-                                DropdownMenu(
-                                    expanded = profileMenuExpanded,
-                                    onDismissRequest = { profileMenuExpanded = false }
-                                ) {
-                                    successData.familyMembers.forEach { member ->
-                                        val isSelected = successData.selectedMemberId == member.id
-                                        DropdownMenuItem(
-                                            text = {
+                                if (successData != null) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                    )
+
+                                    // 2. Expandable User Drop Down (Self, Mom, Dad, All Family, Add)
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
                                                 Text(
-                                                    text = member.name,
-                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                    text = "User",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Person,
-                                                    contentDescription = null,
-                                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp)
+                                                Text(
+                                                    text = activeLabel,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                            },
-                                            trailingIcon = {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    if (isSelected) {
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (successData.selectedMemberId == FamilyMember.ALL_ID) {
+                                                    Icons.Filled.Groups
+                                                } else {
+                                                    Icons.Filled.Person
+                                                },
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                imageVector = if (memberDropdownExpanded) {
+                                                    Icons.Filled.KeyboardArrowUp
+                                                } else {
+                                                    Icons.Filled.KeyboardArrowDown
+                                                },
+                                                contentDescription = if (memberDropdownExpanded) {
+                                                    "Collapse family members"
+                                                } else {
+                                                    "Expand family members"
+                                                },
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        onClick = { memberDropdownExpanded = !memberDropdownExpanded },
+                                        modifier = Modifier.testTag("profile_switcher_dropdown")
+                                    )
+
+                                    AnimatedVisibility(visible = memberDropdownExpanded) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                                )
+                                                .padding(start = 12.dp)
+                                        ) {
+                                            successData.familyMembers.forEach { member ->
+                                                val isSelected = successData.selectedMemberId == member.id
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = member.name,
+                                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Person,
+                                                            contentDescription = null,
+                                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    },
+                                                    trailingIcon = {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            if (isSelected) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Check,
+                                                                    contentDescription = "Selected",
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                            }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    profileMenuExpanded = false
+                                                                    memberDropdownExpanded = false
+                                                                    editingMember = member
+                                                                },
+                                                                modifier = Modifier
+                                                                    .size(32.dp)
+                                                                    .testTag("edit_member_${member.id}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Edit,
+                                                                    contentDescription = "Edit ${member.name}",
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                            if (successData.familyMembers.size > 1) {
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        profileMenuExpanded = false
+                                                                        memberDropdownExpanded = false
+                                                                        deletingMember = member
+                                                                    },
+                                                                    modifier = Modifier
+                                                                        .size(32.dp)
+                                                                        .testTag("delete_member_${member.id}")
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.DeleteOutline,
+                                                                        contentDescription = "Remove ${member.name}",
+                                                                        tint = MaterialTheme.colorScheme.error,
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        viewModel.selectMember(member.id)
+                                                        profileMenuExpanded = false
+                                                        memberDropdownExpanded = false
+                                                    },
+                                                    modifier = Modifier.testTag("profile_option_${member.id}")
+                                                )
+                                            }
+                                            val isAllSelected = successData.selectedMemberId == FamilyMember.ALL_ID
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "All Family",
+                                                        fontWeight = if (isAllSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Groups,
+                                                        contentDescription = null,
+                                                        tint = if (isAllSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                },
+                                                trailingIcon = if (isAllSelected) {
+                                                    {
                                                         Icon(
                                                             imageVector = Icons.Filled.Check,
                                                             contentDescription = "Selected",
                                                             tint = MaterialTheme.colorScheme.primary,
                                                             modifier = Modifier.size(16.dp)
                                                         )
-                                                        Spacer(modifier = Modifier.width(4.dp))
                                                     }
-                                                    IconButton(
-                                                        onClick = {
-                                                            profileMenuExpanded = false
-                                                            editingMember = member
-                                                        },
-                                                        modifier = Modifier
-                                                            .size(32.dp)
-                                                            .testTag("edit_member_${member.id}")
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.Edit,
-                                                            contentDescription = "Edit ${member.name}",
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    }
-                                                    if (successData.familyMembers.size > 1) {
-                                                        IconButton(
-                                                            onClick = {
-                                                                profileMenuExpanded = false
-                                                                deletingMember = member
-                                                            },
-                                                            modifier = Modifier
-                                                                .size(32.dp)
-                                                                .testTag("delete_member_${member.id}")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.DeleteOutline,
-                                                                contentDescription = "Remove ${member.name}",
-                                                                tint = MaterialTheme.colorScheme.error,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            onClick = {
-                                                viewModel.selectMember(member.id)
-                                                profileMenuExpanded = false
-                                            },
-                                            modifier = Modifier.testTag("profile_option_${member.id}")
-                                        )
+                                                } else null,
+                                                onClick = {
+                                                    viewModel.selectMember(FamilyMember.ALL_ID)
+                                                    profileMenuExpanded = false
+                                                    memberDropdownExpanded = false
+                                                },
+                                                modifier = Modifier.testTag("profile_option_all_family")
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "Add Family Member",
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.PersonAdd,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                },
+                                                onClick = {
+                                                    profileMenuExpanded = false
+                                                    memberDropdownExpanded = false
+                                                    showAddMemberDialog = true
+                                                },
+                                                modifier = Modifier.testTag("profile_option_add_member")
+                                            )
+                                        }
                                     }
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                                    )
-                                    val isAllSelected = successData.selectedMemberId == FamilyMember.ALL_ID
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "All Family",
-                                                fontWeight = if (isAllSelected) FontWeight.SemiBold else FontWeight.Normal
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.Groups,
-                                                contentDescription = null,
-                                                tint = if (isAllSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        },
-                                        trailingIcon = if (isAllSelected) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Check,
-                                                    contentDescription = "Selected",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        } else null,
-                                        onClick = {
-                                            viewModel.selectMember(FamilyMember.ALL_ID)
-                                            profileMenuExpanded = false
-                                        },
-                                        modifier = Modifier.testTag("profile_option_all_family")
-                                    )
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "Add Family Member",
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.PersonAdd,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        },
-                                        onClick = {
-                                            profileMenuExpanded = false
-                                            showAddMemberDialog = true
-                                        },
-                                        modifier = Modifier.testTag("profile_option_add_member")
-                                    )
                                 }
-                            }
-                        }
 
-                        IconButton(
-                            onClick = { showSettingsDialog = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("open_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = "Profile and default reminder times",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                )
+
+                                // 3. Profile (opens full locked Profile form with per-field edit + frozen Save)
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = "Profile",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "View & edit personal details",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.AccountCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        profileMenuExpanded = false
+                                        memberDropdownExpanded = false
+                                        showSettingsDialog = true
+                                    },
+                                    modifier = Modifier.testTag("open_settings_button")
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -661,23 +944,22 @@ fun MedTimeMainApp(
             },
             floatingActionButton = {
                 if (currentRoute != ROUTE_HISTORY) {
-                    ExtendedFloatingActionButton(
+                    FloatingActionButton(
                         onClick = {
                             editingMedicine = null
                             showEditorSheet = true
                         },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = null
-                            )
-                        },
-                        text = { Text("Add Medicine") },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = CircleShape,
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.testTag("fab_add_medicine")
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "Add Medicine",
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
             }
         ) { innerPadding ->
@@ -712,56 +994,83 @@ fun MedTimeMainApp(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-                        when (val state = dashboardState) {
-                            is UiState.Loading -> {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        CircularProgressIndicator()
-                                        Spacer(modifier = Modifier.size(12.dp))
-                                        Text(
-                                            text = "Loading your medicine timetable...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-
-                            is UiState.Error -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        val stateKind = when (dashboardState) {
+                            is UiState.Loading -> 0
+                            is UiState.Error -> 1
+                            is UiState.Success -> 2
+                        }
+                        Crossfade(
+                            targetState = stateKind,
+                            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                            label = "dashboard_state_crossfade"
+                        ) { kind ->
+                            when (kind) {
+                                0 -> {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = "Unable to load timetable",
-                                            style = MaterialTheme.typography.titleLarge,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                        Text(
-                                            text = state.message,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.size(12.dp))
+                                            Text(
+                                                text = "Loading your medicine timetable...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            is UiState.Success -> {
-                                val data = state.data
-                                NavHost(
-                                    navController = navController,
-                                    startDestination = ROUTE_TODAY,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
+                                1 -> {
+                                    val errorMessage = (dashboardState as? UiState.Error)?.message
+                                        ?: "Something went wrong."
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Text(
+                                                text = "Unable to load timetable",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                            Text(
+                                                text = errorMessage,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                else -> {
+                                    val data = (dashboardState as? UiState.Success)?.data
+                                    if (data != null) {
+                                        NavHost(
+                                            navController = navController,
+                                            startDestination = ROUTE_TODAY,
+                                            enterTransition = {
+                                                fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing))
+                                            },
+                                            exitTransition = {
+                                                fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
+                                            },
+                                            popEnterTransition = {
+                                                fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing))
+                                            },
+                                            popExitTransition = {
+                                                fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
                                     composable(ROUTE_TODAY) {
                                         TodayScreen(
                                             state = data,
@@ -770,12 +1079,14 @@ fun MedTimeMainApp(
                                             onRequestNotificationPermission = requestNotificationPermission,
                                             onRequestExactAlarmPermission = requestExactAlarmPermission,
                                             onSelectFilter = viewModel::setDoseFilter,
+                                            onToggleTillNowOnly = viewModel::setShowTillNowOnly,
                                             onToggleDoseTaken = viewModel::toggleDoseTaken,
                                             onMarkDoseSkipped = viewModel::markDoseSkipped,
                                             onEditMedicine = { med ->
                                                 editingMedicine = med
                                                 showEditorSheet = true
-                                            }
+                                            },
+                                            onOpenHistory = { navigateToTab(ROUTE_HISTORY) }
                                         )
                                     }
                                     composable(ROUTE_TIMETABLE) {
@@ -955,12 +1266,14 @@ fun MedTimeMainApp(
                                             showSettingsDialog = false
                                             onSignOut()
                                         }
-                                    )
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -998,6 +1311,7 @@ private fun AddFamilyMemberDialog(
                     placeholder = { Text("e.g., Aarav, Grandma, Papa") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
+                    colors = medtymOutlinedFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("add_member_name_input")
@@ -1100,6 +1414,7 @@ private fun EditFamilyMemberDialog(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
+                    colors = medtymOutlinedFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_member_name_input")
@@ -1136,3 +1451,13 @@ private fun EditFamilyMemberDialog(
         }
     )
 }
+
+private fun computeUserInitials(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return when {
+        parts.isEmpty() -> "U"
+        parts.size == 1 -> parts.first().take(1).uppercase()
+        else -> "${parts.first().first().uppercaseChar()}${parts.last().first().uppercaseChar()}"
+    }
+}
+

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
 import com.example.data.MedicationRepository
+import com.example.data.auth.REQUIRE_EMAIL_VERIFICATION
 import com.example.model.DoseStatus
 import com.example.model.MealRelation
 import com.example.model.Medicine
@@ -52,7 +53,9 @@ class ReminderActionReceiver : BroadcastReceiver() {
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        val uid = Firebase.auth.currentUser?.uid
+                        val uid = Firebase.auth.currentUser
+                            ?.takeIf { !REQUIRE_EMAIL_VERIFICATION || it.isEmailVerified }
+                            ?.uid
                         if (!uid.isNullOrBlank()) {
                             val repo = MedicationRepository(context.applicationContext)
                             val placeholderMed = Medicine(

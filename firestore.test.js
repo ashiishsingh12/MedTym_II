@@ -190,6 +190,7 @@ test("Username availability lookup and unique reservation rules", async () => {
     unauthDb.collection("usernames").doc("ashish_12").set({
       userId: ALICE_UID,
       username: "ashish_12",
+      email: "alice@example.com",
       createdAt: ts,
     })
   );
@@ -199,6 +200,7 @@ test("Username availability lookup and unique reservation rules", async () => {
     aliceDb.collection("usernames").doc("ashish_12").set({
       userId: ALICE_UID,
       username: "ashish_12",
+      email: "alice@example.com",
       createdAt: ts,
     })
   );
@@ -208,6 +210,7 @@ test("Username availability lookup and unique reservation rules", async () => {
     bobDb.collection("usernames").doc("ashish_12").set({
       userId: BOB_UID,
       username: "ashish_12",
+      email: "bob@example.com",
       createdAt: pastTimestamp(1000),
     })
   );
