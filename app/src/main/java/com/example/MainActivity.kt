@@ -125,6 +125,7 @@ import com.example.ui.theme.MedTimeTheme
 import com.example.ui.viewmodel.MedTimeViewModel
 import com.example.ui.viewmodel.UiState
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -171,22 +172,90 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        MedicationNotificationHelper.ensureChannel(this)
+
+        val firebaseReady = try {
+            if (FirebaseApp.getApps(this).isEmpty()) {
+                FirebaseApp.initializeApp(this) != null
+            } else {
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+
+        try {
+            MedicationNotificationHelper.ensureChannel(this)
+        } catch (_: Exception) {
+        }
+
         setContent {
             MedTimeTheme {
-                AppNavigation()
+                if (!firebaseReady) {
+                    FirebaseConfigErrorScreen()
+                } else {
+                    AppNavigation()
+                }
             }
         }
     }
 }
 
 @Composable
-fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
+private fun FirebaseConfigErrorScreen() {
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Firebase Configuration Missing",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Text(
+                    text = "app/google-services.json file missing hai. Firebase Console se package name 'com.example' ke liye google-services.json download karke app/ folder mein add karein aur dobara APK build karein.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AppNavigation() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val db = remember(context) {
-        FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+
+    val initResult = remember(context) {
+        runCatching {
+            val authInstance = Firebase.auth
+            val rawDbId = runCatching { context.getString(R.string.firestore_database_id) }
+                .getOrDefault("(default)")
+                .trim()
+            val dbInstance = if (rawDbId.isEmpty() || rawDbId == "(default)") {
+                FirebaseFirestore.getInstance()
+            } else {
+                FirebaseFirestore.getInstance(rawDbId)
+            }
+            Pair(authInstance, dbInstance)
+        }
     }
+
+    val pair = initResult.getOrNull()
+    if (pair == null) {
+        FirebaseConfigErrorScreen()
+        return
+    }
+
+    val (auth, db) = pair
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
     val user = currentUser
@@ -200,6 +269,7 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
         key(user.uid) {
             MedTimeMainApp(
                 currentUser = user,
+                db = db,
                 onSignOut = {
                     signOutWithCleanup(
                         appContext = context.applicationContext,
@@ -216,6 +286,7 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
 @Composable
 fun MedTimeMainApp(
     currentUser: FirebaseUser,
+    db: FirebaseFirestore,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -229,8 +300,6 @@ fun MedTimeMainApp(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
                 MedTimeViewModel(
                     repository = MedicationRepository(db),
                     currentUserId = currentUser.uid,
