@@ -1,5 +1,5 @@
 package com.example
-
+import com.aistudio.medtime.k7x9qm.R
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
