@@ -234,8 +234,13 @@ fun MedicinesScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val medSubtitle = listOfNotNull(
+                                    medicine.power.trim().takeIf { it.isNotEmpty() },
+                                    medicine.dosage.trim().takeIf { it.isNotEmpty() },
+                                    medicine.formDisplayName()
+                                ).joinToString(" • ")
                                 Text(
-                                    text = "${medicine.dosage} • ${medicine.formDisplayName()}",
+                                    text = medSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

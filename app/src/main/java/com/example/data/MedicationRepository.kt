@@ -593,6 +593,7 @@ class MedicationRepository(
                 "memberId" to resolvedMemberId,
                 "name" to trimmedName,
                 "dosage" to trimmedDosage,
+                "power" to input.power.trim().take(40),
                 "form" to resolvedForm,
                 "mealRelation" to fallbackMeal.name,
                 "notes" to trimmedNotes,

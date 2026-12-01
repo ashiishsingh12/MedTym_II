@@ -155,6 +155,58 @@ enum class MedicineForm(val displayName: String) {
                 )
             }
         }
+
+        fun powerPresetsForType(typeLabel: String): List<String> {
+            val lower = typeLabel.trim().lowercase()
+            return when {
+                lower.contains("powder") || lower.contains("sachet") ||
+                    lower.contains("granule") || lower.contains("ors") -> listOf(
+                    "2 gm", "5 gm", "10 gm", "15 gm", "20 gm", "21.8 gm"
+                )
+                lower.contains("cream") || lower.contains("ointment") ||
+                    lower.contains("gel") || lower.contains("lotion") ||
+                    lower.contains("balm") || lower.contains("paste") -> listOf(
+                    "0.1%", "1%", "2%", "5%", "15 gm", "30 gm"
+                )
+                lower.contains("inhaler") || lower.contains("puff") ||
+                    lower.contains("spray") || lower.contains("rotacap") ||
+                    lower.contains("nebul") || lower.contains("respule") -> listOf(
+                    "50 mcg", "100 mcg", "200 mcg", "250 mcg", "400 mcg"
+                )
+                lower.contains("drop") -> listOf(
+                    "0.3%", "0.5%", "1%", "5 mg/ml", "10 mg/ml"
+                )
+                lower.contains("syrup") || lower.contains("liquid") ||
+                    lower.contains("tonic") || lower.contains("solution") ||
+                    lower.contains("suspension") || lower.contains("elixir") -> listOf(
+                    "100 mg/5ml", "125 mg/5ml", "250 mg/5ml", "500 mg/5ml", "5 ml", "10 ml"
+                )
+                lower.contains("inject") || lower.contains("insulin") ||
+                    lower.contains("vaccin") || lower.contains("vial") ||
+                    lower.contains("ampoule") || lower.contains("pen") -> listOf(
+                    "40 IU/ml", "100 IU/ml", "250 mg", "500 mg", "1 gm", "2 ml"
+                )
+                else -> listOf(
+                    "5 mg", "10 mg", "20 mg", "40 mg", "50 mg",
+                    "100 mg", "250 mg", "500 mg", "650 mg", "1000 mg"
+                )
+            }
+        }
+
+        fun powerPlaceholderForType(typeLabel: String): String {
+            val lower = typeLabel.trim().lowercase()
+            return when {
+                lower.contains("powder") || lower.contains("sachet") ||
+                    lower.contains("granule") || lower.contains("ors") -> "e.g., 5 gm, 10 gm, 21.8 gm"
+                lower.contains("cream") || lower.contains("ointment") ||
+                    lower.contains("gel") -> "e.g., 1%, 5%, 15 gm"
+                lower.contains("inhaler") || lower.contains("spray") -> "e.g., 100 mcg, 200 mcg"
+                lower.contains("drop") -> "e.g., 0.5%, 10 mg/ml"
+                lower.contains("syrup") || lower.contains("liquid") -> "e.g., 100 mg/5ml, 250 mg/5ml"
+                lower.contains("inject") || lower.contains("insulin") -> "e.g., 100 IU/ml, 500 mg, 1 gm"
+                else -> "e.g., 500 mg, 650 mg, 10 mg"
+            }
+        }
     }
 }
 
@@ -238,6 +290,7 @@ data class Medicine(
     val memberId: String = FamilyMember.SELF_ID,
     val name: String = "",
     val dosage: String = "",
+    val power: String = "",
     val form: String = MedicineForm.TABLET.name,
     val mealRelation: String = MealRelation.AFTER_MEAL.name,
     val notes: String = "",
@@ -359,6 +412,7 @@ data class DoseLog(
 data class MedicineInput(
     val name: String,
     val dosage: String,
+    val power: String = "",
     val form: MedicineForm,
     val customFormLabel: String = "",
     val memberId: String = FamilyMember.SELF_ID,
@@ -892,6 +946,417 @@ fun formatRecurrenceSummary(rule: RecurrenceRule): String {
 
     return listOfNotNull(freqPart, endPart).joinToString(" • ")
 }
+
+enum class HistoryPeriodMode(val label: String) {
+    WEEKLY("Weekly"),
+    MONTHLY("Monthly"),
+    YEARLY("Yearly")
+}
+
+enum class AdherencePeriodMode(val label: String) {
+    DAILY("Daily"),
+    WEEKLY("Weekly"),
+    MONTHLY("Monthly"),
+    YEARLY("Yearly")
+}
+
+enum class DoseEntryStatus(val label: String) {
+    TAKEN("Taken"),
+    SKIPPED("Skipped"),
+    MISSED("Missed"),
+    PENDING("Due Now"),
+    UPCOMING("Upcoming")
+}
+
+data class PowerAmount(
+    val value: Double,
+    val unit: String
+)
+
+data class DailyDoseBreakdownItem(
+    val medicineId: String,
+    val medicineName: String,
+    val power: String,
+    val dosage: String,
+    val formLabel: String,
+    val formCategory: MedicineForm,
+    val memberName: String,
+    val slot: TimeSlot,
+    val hour: Int,
+    val minute: Int,
+    val scheduledTimeLabel: String,
+    val mealRelationLabel: String,
+    val status: DoseEntryStatus,
+    val takenAtEpochMillis: Long?
+)
+
+data class DailyScheduleBreakdown(
+    val dateKey: String,
+    val takenCount: Int,
+    val skippedCount: Int,
+    val missedCount: Int,
+    val pendingCount: Int,
+    val upcomingCount: Int,
+    val scheduledCount: Int,
+    val entries: List<DailyDoseBreakdownItem>,
+    val takenPowerSummary: String,
+    val scheduledPowerSummary: String
+) {
+    val adherencePercent: Int
+        get() = if (scheduledCount <= 0) 0 else ((takenCount * 100f) / scheduledCount).toInt().coerceIn(0, 100)
+}
+
+fun normalizePowerUnit(rawUnit: String): String {
+    val clean = rawUnit.trim().lowercase()
+    return when (clean) {
+        "g", "gm", "gms", "gram", "grams" -> "gm"
+        "mg", "mgs", "milligram", "milligrams" -> "mg"
+        "mcg", "ug", "microgram", "micrograms" -> "mcg"
+        "ml", "mls", "milliliter", "milliliters" -> "ml"
+        "iu", "units", "unit" -> "IU"
+        "%" -> "%"
+        else -> rawUnit.trim()
+    }
+}
+
+fun parsePowerAmount(power: String): PowerAmount? {
+    val trimmed = power.trim()
+    if (trimmed.isEmpty()) return null
+
+    // Handle concentration like "100 mg/5ml"
+    val ratioMatch = Regex("""(\d+(?:\.\d+)?)\s*([a-zA-Z%]+)\s*/\s*(\d+(?:\.\d+)?)?\s*([a-zA-Z]+)""")
+        .find(trimmed)
+    if (ratioMatch != null) {
+        val num = ratioMatch.groupValues[1].toDoubleOrNull() ?: return null
+        val unit = normalizePowerUnit(ratioMatch.groupValues[2])
+        return PowerAmount(num, unit)
+    }
+
+    val simpleMatch = Regex("""(\d+(?:\.\d+)?)\s*([a-zA-Z%]+)""").find(trimmed) ?: return null
+    val num = simpleMatch.groupValues[1].toDoubleOrNull() ?: return null
+    val unit = normalizePowerUnit(simpleMatch.groupValues[2])
+    return PowerAmount(num, unit)
+}
+
+fun parseDosageQuantity(dosage: String): Pair<Double, String>? {
+    val trimmed = dosage.trim()
+    if (trimmed.isEmpty()) return null
+    val fracMatch = Regex("""^(\d+)\s*/\s*(\d+)\s*(.*)$""").find(trimmed)
+    if (fracMatch != null) {
+        val num = fracMatch.groupValues[1].toDoubleOrNull() ?: return null
+        val den = fracMatch.groupValues[2].toDoubleOrNull()?.takeIf { it > 0.0 } ?: return null
+        return (num / den) to fracMatch.groupValues[3].trim().lowercase()
+    }
+    val numMatch = Regex("""^(\d+(?:\.\d+)?)\s*(.*)$""").find(trimmed) ?: return null
+    val qty = numMatch.groupValues[1].toDoubleOrNull() ?: return null
+    return qty to numMatch.groupValues[2].trim().lowercase()
+}
+
+fun computeDosePowerContribution(power: String, dosage: String): PowerAmount? {
+    val trimmedPower = power.trim()
+    if (trimmedPower.isEmpty()) return null
+
+    val ratioMatch = Regex("""(\d+(?:\.\d+)?)\s*([a-zA-Z%]+)\s*/\s*(\d+(?:\.\d+)?)?\s*([a-zA-Z]+)""")
+        .find(trimmedPower)
+    if (ratioMatch != null) {
+        val num = ratioMatch.groupValues[1].toDoubleOrNull() ?: return null
+        val unit = normalizePowerUnit(ratioMatch.groupValues[2])
+        val denomVal = ratioMatch.groupValues[3].toDoubleOrNull() ?: 1.0
+        val denomUnit = normalizePowerUnit(ratioMatch.groupValues[4])
+        val dosageQty = parseDosageQuantity(dosage)
+        val amount = if (dosageQty != null && denomVal > 0.0 &&
+            (dosageQty.second.startsWith(denomUnit.lowercase()) || denomUnit == "ml" && dosageQty.second.contains("ml"))
+        ) {
+            (dosageQty.first / denomVal) * num
+        } else {
+            num
+        }
+        return PowerAmount(amount, unit)
+    }
+
+    val base = parsePowerAmount(trimmedPower) ?: return null
+    if (base.unit == "%") return base
+
+    val dosageQty = parseDosageQuantity(dosage)
+    val multiplier = if (dosageQty != null && dosageQty.first > 0.0 && !dosageQty.second.startsWith("ml")) {
+        dosageQty.first
+    } else {
+        1.0
+    }
+    return PowerAmount(base.value * multiplier, base.unit)
+}
+
+fun formatPowerValue(value: Double): String {
+    val rounded = kotlin.math.round(value * 100.0) / 100.0
+    return if (rounded % 1.0 == 0.0) {
+        String.format(Locale.US, "%,d", rounded.toLong())
+    } else {
+        String.format(Locale.US, "%,.1f", rounded)
+    }
+}
+
+fun aggregatePowerConsumption(items: List<Pair<String, String>>): String {
+    if (items.isEmpty()) return ""
+    val totalsByUnit = linkedMapOf<String, Double>()
+    items.forEach { (power, dosage) ->
+        val contrib = computeDosePowerContribution(power, dosage) ?: return@forEach
+        if (contrib.unit == "%") return@forEach
+        totalsByUnit[contrib.unit] = (totalsByUnit[contrib.unit] ?: 0.0) + contrib.value
+    }
+    if (totalsByUnit.isEmpty()) return ""
+    val order = listOf("mg", "gm", "mcg", "IU", "ml")
+    val sorted = totalsByUnit.entries.sortedBy { entry ->
+        val idx = order.indexOf(entry.key)
+        if (idx >= 0) idx else Int.MAX_VALUE
+    }
+    return sorted.joinToString(" + ") { (unit, value) ->
+        "${formatPowerValue(value)} $unit"
+    }
+}
+
+fun buildDailyScheduleBreakdown(
+    dateKey: String,
+    medicines: List<Medicine>,
+    doseLogs: List<DoseLog>,
+    memberNamesById: Map<String, String>,
+    nowMillis: Long = System.currentTimeMillis()
+): DailyScheduleBreakdown {
+    val todayKey = todayDateKey()
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val nowMinutes = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+    val dayLogs = doseLogs.filter { it.dateKey == dateKey }
+    val logsByKey = dayLogs.associateBy { "${it.slot}_${it.medicineId}" }
+    val medsById = medicines.associateBy { it.id }
+
+    val entries = mutableListOf<DailyDoseBreakdownItem>()
+    val seenKeys = HashSet<String>()
+
+    medicines
+        .filter { it.active && it.isScheduledOnDate(dateKey) }
+        .forEach { med ->
+            val memberName = memberNamesById[med.memberId] ?: "Self"
+            TimeSlot.entries.forEach { slot ->
+                if (med.isSlotEnabled(slot)) {
+                    val key = "${slot.name}_${med.id}"
+                    seenKeys.add(key)
+                    val log = logsByKey[key]
+                    val hour = med.hourFor(slot)
+                    val minute = med.minuteFor(slot)
+                    val doseMinutes = hour * 60 + minute
+                    val status = when {
+                        log?.statusEnum() == DoseStatus.TAKEN -> DoseEntryStatus.TAKEN
+                        log?.statusEnum() == DoseStatus.SKIPPED -> DoseEntryStatus.SKIPPED
+                        dateKey < todayKey -> DoseEntryStatus.MISSED
+                        dateKey > todayKey -> DoseEntryStatus.UPCOMING
+                        nowMinutes >= doseMinutes -> DoseEntryStatus.PENDING
+                        else -> DoseEntryStatus.UPCOMING
+                    }
+                    entries.add(
+                        DailyDoseBreakdownItem(
+                            medicineId = med.id,
+                            medicineName = med.name,
+                            power = med.power,
+                            dosage = med.dosage,
+                            formLabel = med.formDisplayName(),
+                            formCategory = med.formIconCategory(),
+                            memberName = memberName,
+                            slot = slot,
+                            hour = hour,
+                            minute = minute,
+                            scheduledTimeLabel = formatTime12h(hour, minute),
+                            mealRelationLabel = med.mealRelationFor(slot).shortTag,
+                            status = status,
+                            takenAtEpochMillis = log?.takenAtEpochMillis?.takeIf { it > 0L }
+                        )
+                    )
+                }
+            }
+        }
+
+    // Include any orphan/historical logs on this date whose medicine was paused/modified
+    dayLogs.forEach { log ->
+        val key = "${log.slot}_${log.medicineId}"
+        if (key !in seenKeys) {
+            val slot = log.slotEnum()
+            val med = medsById[log.medicineId]
+            val hour = med?.hourFor(slot) ?: slot.defaultHour
+            val minute = med?.minuteFor(slot) ?: slot.defaultMinute
+            val status = if (log.statusEnum() == DoseStatus.TAKEN) DoseEntryStatus.TAKEN else DoseEntryStatus.SKIPPED
+            entries.add(
+                DailyDoseBreakdownItem(
+                    medicineId = log.medicineId,
+                    medicineName = log.medicineName.ifBlank { med?.name ?: "Medicine" },
+                    power = med?.power.orEmpty(),
+                    dosage = log.dosage.ifBlank { med?.dosage ?: "" },
+                    formLabel = med?.formDisplayName() ?: "Medicine",
+                    formCategory = med?.formIconCategory() ?: MedicineForm.TABLET,
+                    memberName = log.memberName,
+                    slot = slot,
+                    hour = hour,
+                    minute = minute,
+                    scheduledTimeLabel = log.scheduledTimeLabel.ifBlank { formatTime12h(hour, minute) },
+                    mealRelationLabel = med?.mealRelationFor(slot)?.shortTag ?: "Anytime",
+                    status = status,
+                    takenAtEpochMillis = log.takenAtEpochMillis.takeIf { it > 0L }
+                )
+            )
+        }
+    }
+
+    val sortedEntries = entries.sortedWith(
+        compareBy<DailyDoseBreakdownItem>(
+            { it.slot.ordinal },
+            { it.hour },
+            { it.minute },
+            { it.medicineName.lowercase() }
+        )
+    )
+
+    val takenItems = sortedEntries.filter { it.status == DoseEntryStatus.TAKEN }
+    val skippedItems = sortedEntries.filter { it.status == DoseEntryStatus.SKIPPED }
+    val missedItems = sortedEntries.filter { it.status == DoseEntryStatus.MISSED }
+    val pendingItems = sortedEntries.filter { it.status == DoseEntryStatus.PENDING }
+    val upcomingItems = sortedEntries.filter { it.status == DoseEntryStatus.UPCOMING }
+
+    val takenPower = aggregatePowerConsumption(
+        takenItems.filter { it.power.isNotBlank() }.map { it.power to it.dosage }
+    )
+    val scheduledPower = aggregatePowerConsumption(
+        sortedEntries.filter { it.power.isNotBlank() }.map { it.power to it.dosage }
+    )
+
+    return DailyScheduleBreakdown(
+        dateKey = dateKey,
+        takenCount = takenItems.size,
+        skippedCount = skippedItems.size,
+        missedCount = missedItems.size,
+        pendingCount = pendingItems.size,
+        upcomingCount = upcomingItems.size,
+        scheduledCount = sortedEntries.size,
+        entries = sortedEntries,
+        takenPowerSummary = takenPower,
+        scheduledPowerSummary = scheduledPower
+    )
+}
+
+fun currentWeekStartDateKey(offsetWeeks: Int = 0): String {
+    val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val cal = Calendar.getInstance().apply {
+        firstDayOfWeek = Calendar.MONDAY
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        val dow = get(Calendar.DAY_OF_WEEK)
+        val diffToMonday = if (dow == Calendar.SUNDAY) -6 else (Calendar.MONDAY - dow)
+        add(Calendar.DAY_OF_YEAR, diffToMonday + (offsetWeeks * 7))
+    }
+    return keyFmt.format(cal.time)
+}
+
+fun weekDateKeysForOffset(offsetWeeks: Int = 0): List<String> {
+    val startKey = currentWeekStartDateKey(offsetWeeks)
+    return (0 until 7).map { shiftDateKey(startKey, it) }
+}
+
+fun monthDateKeysForOffset(offsetMonths: Int = 0): List<String> {
+    val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.DAY_OF_MONTH, 1)
+        add(Calendar.MONTH, offsetMonths)
+    }
+    val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    return (0 until daysInMonth).map { dayOffset ->
+        val dayCal = (cal.clone() as Calendar).apply {
+            set(Calendar.DAY_OF_MONTH, dayOffset + 1)
+        }
+        keyFmt.format(dayCal.time)
+    }
+}
+
+fun yearMonthsForOffset(offsetYears: Int = 0): List<Pair<Int, Int>> {
+    val cal = Calendar.getInstance().apply { add(Calendar.YEAR, offsetYears) }
+    val year = cal.get(Calendar.YEAR)
+    return (0 until 12).map { month -> year to month }
+}
+
+fun monthDateKeys(year: Int, monthZeroBased: Int): List<String> {
+    val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, monthZeroBased)
+        set(Calendar.DAY_OF_MONTH, 1)
+    }
+    val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    return (1..daysInMonth).map { day ->
+        cal.set(Calendar.DAY_OF_MONTH, day)
+        keyFmt.format(cal.time)
+    }
+}
+
+fun formatShortDayAndDate(dateKey: String): Pair<String, String> {
+    return try {
+        val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dayFmt = SimpleDateFormat("EEE", Locale.US)
+        val dateFmt = SimpleDateFormat("d MMM", Locale.US)
+        val parsed = parser.parse(dateKey) ?: return "" to dateKey
+        dayFmt.format(parsed) to dateFmt.format(parsed)
+    } catch (_: Exception) {
+        "" to dateKey
+    }
+}
+
+fun formatWeekRangeLabel(weekKeys: List<String>): String {
+    if (weekKeys.isEmpty()) return ""
+    return try {
+        val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val shortFmt = SimpleDateFormat("d MMM", Locale.US)
+        val start = parser.parse(weekKeys.first())
+        val end = parser.parse(weekKeys.last())
+        if (start != null && end != null) {
+            "${shortFmt.format(start)} – ${shortFmt.format(end)}"
+        } else {
+            ""
+        }
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+fun formatMonthYearLabel(offsetMonths: Int = 0): String {
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.DAY_OF_MONTH, 1)
+        add(Calendar.MONTH, offsetMonths)
+    }
+    return SimpleDateFormat("MMMM yyyy", Locale.US).format(cal.time)
+}
+
+fun monthShortLabel(monthZeroBased: Int): String {
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.MONTH, monthZeroBased)
+        set(Calendar.DAY_OF_MONTH, 1)
+    }
+    return SimpleDateFormat("MMM", Locale.US).format(cal.time)
+}
+
+fun formatFullDisplayDate(dateKey: String): String {
+    val today = todayDateKey()
+    val yesterday = shiftDateKey(today, -1)
+    val base = try {
+        val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val out = SimpleDateFormat("EEEE, d MMM yyyy", Locale.US)
+        val parsed = parser.parse(dateKey)
+        if (parsed != null) out.format(parsed) else dateKey
+    } catch (_: Exception) {
+        dateKey
+    }
+    return when (dateKey) {
+        today -> "Today • $base"
+        yesterday -> "Yesterday • $base"
+        else -> base
+    }
+}
+
 
 
 

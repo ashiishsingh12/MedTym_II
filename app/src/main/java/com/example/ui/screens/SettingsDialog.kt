@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -106,8 +105,7 @@ fun SettingsDialog(
         nightM: Int
     ) -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onRequestExactAlarmPermission: () -> Unit,
-    onLogout: () -> Unit
+    onRequestExactAlarmPermission: () -> Unit
 ) {
     var displayName by remember(userProfile) { mutableStateOf(userProfile.displayName) }
     var firstName by remember(userProfile) { mutableStateOf(userProfile.firstName) }
@@ -620,25 +618,6 @@ fun SettingsDialog(
                                 Text("Allow")
                             }
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = onLogout,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("logout_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign Out")
                     }
                 }
 

@@ -84,6 +84,7 @@ service cloud.firestore {
              isValidId(data.memberId) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.dosage is string && data.dosage.size() >= 1 && data.dosage.size() <= 40 &&
+             (!('power' in data) || (data.power is string && data.power.size() <= 40)) &&
              data.form is string && data.form.size() >= 1 && data.form.size() <= 40 &&
              isValidMealRelation(data.mealRelation) &&
              data.notes is string && data.notes.size() <= 200 &&
@@ -238,7 +239,7 @@ service cloud.firestore {
                            'active', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'memberId', 'name', 'dosage', 'form', 'mealRelation', 'notes',
+                           'userId', 'memberId', 'name', 'dosage', 'power', 'form', 'mealRelation', 'notes',
                            'morningEnabled', 'morningHour', 'morningMinute', 'morningMealRelation',
                            'afternoonEnabled', 'afternoonHour', 'afternoonMinute', 'afternoonMealRelation',
                            'eveningEnabled', 'eveningHour', 'eveningMinute', 'eveningMealRelation',
@@ -266,7 +267,7 @@ service cloud.firestore {
                              'active', 'updatedAt'
                            ]) ||
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'memberId', 'name', 'dosage', 'form', 'mealRelation', 'notes',
+                             'memberId', 'name', 'dosage', 'power', 'form', 'mealRelation', 'notes',
                              'morningEnabled', 'morningHour', 'morningMinute', 'morningMealRelation',
                              'afternoonEnabled', 'afternoonHour', 'afternoonMinute', 'afternoonMealRelation',
                              'eveningEnabled', 'eveningHour', 'eveningMinute', 'eveningMealRelation',

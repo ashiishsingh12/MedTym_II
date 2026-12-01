@@ -1,10 +1,12 @@
 package com.example
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -41,6 +43,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -114,10 +117,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.data.MedicationRepository
 import com.example.data.auth.REQUIRE_EMAIL_VERIFICATION
 import com.example.data.auth.authStateFlow
@@ -125,10 +130,12 @@ import com.example.data.auth.signOutWithCleanup
 import com.example.model.FamilyMember
 import com.example.model.Medicine
 import com.example.model.TimeSlot
+import com.example.model.todayDateKey
 import com.example.notifications.MedicationNotificationHelper
 import com.example.notifications.MedicationReminderScheduler
 import com.example.ui.components.medtymOutlinedFieldColors
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.DailySummaryScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.MedicineEditorSheet
 import com.example.ui.screens.MedicinesScreen
@@ -141,6 +148,9 @@ import com.example.ui.viewmodel.MedTimeViewModel
 import com.example.ui.viewmodel.UiState
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
+import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -151,6 +161,8 @@ import kotlinx.coroutines.tasks.await
 const val ROUTE_TODAY = "today"
 const val ROUTE_TIMETABLE = "timetable"
 const val ROUTE_HISTORY = "history"
+const val ROUTE_HISTORY_DAILY_BASE = "history_daily"
+const val ROUTE_HISTORY_DAILY = "$ROUTE_HISTORY_DAILY_BASE/{dateKey}"
 
 private data class NavDestinationItem(
     val route: String,
@@ -187,6 +199,10 @@ private val TopDestinations = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Configure Firebase App Check before any UI, ViewModels, or Firebase operations
+        configureAppCheck(this, intent)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splashScreenView ->
                 splashScreenView.remove()
@@ -230,7 +246,7 @@ class MainActivity : ComponentActivity() {
                             visible = showStartupSplash,
                             exit = fadeOut(
                                 animationSpec = tween(
-                                    durationMillis = 520,
+                                    durationMillis = 480,
                                     easing = FastOutSlowInEasing
                                 )
                             )
@@ -244,6 +260,63 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+private const val APPCHECK_TAG = "AppCheckInit"
+private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
+private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
+private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
+private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+
+fun configureAppCheck(context: Context, intent: Intent?) {
+    try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+
+        if (BuildConfig.DEBUG) {
+            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+            if (!debugToken.isNullOrEmpty()) {
+                val persistenceKey = FirebaseApp.getInstance().persistenceKey
+                val prefs = context.getSharedPreferences(
+                    "$DEBUG_STORE_PREFIX$persistenceKey",
+                    Context.MODE_PRIVATE
+                )
+                prefs.edit()
+                    .putString(DEBUG_SECRET_KEY, debugToken)
+                    .commit()
+                Log.d(APPCHECK_TAG, "App Check debug secret configured successfully.")
+            } else {
+                Log.w(APPCHECK_TAG, "No debug token found in Intent extra.")
+            }
+
+            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                DebugAppCheckProviderFactory.getInstance()
+            )
+            Log.d(APPCHECK_TAG, "DebugAppCheckProviderFactory installed.")
+        } else {
+            val resId = context.resources.getIdentifier(
+                RECAPTCHA_SITE_KEY_RES,
+                "string",
+                context.packageName
+            )
+            if (resId != 0) {
+                val siteKey = context.getString(resId)
+                if (siteKey.isNotBlank()) {
+                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                    )
+                    Log.d(APPCHECK_TAG, "RecaptchaAppCheckProviderFactory installed.")
+                } else {
+                    Log.e(APPCHECK_TAG, "recaptcha_site_key resource string is blank.")
+                }
+            } else {
+                Log.e(APPCHECK_TAG, "recaptcha_site_key string resource not found in package.")
+            }
+        }
+    } catch (e: Exception) {
+        Log.e(APPCHECK_TAG, "Failed to initialize Firebase App Check", e)
     }
 }
 
@@ -923,6 +996,36 @@ fun MedTimeMainApp(
                                     },
                                     modifier = Modifier.testTag("open_settings_button")
                                 )
+
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                )
+
+                                // 4. Logout button at bottom of Profile menu
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Logout",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        profileMenuExpanded = false
+                                        memberDropdownExpanded = false
+                                        onSignOut()
+                                    },
+                                    modifier = Modifier.testTag("menu_logout_button")
+                                )
                             }
                         }
                     },
@@ -933,12 +1036,18 @@ fun MedTimeMainApp(
                 )
             },
             bottomBar = {
+                val isHistorySection = currentRoute == ROUTE_HISTORY ||
+                    currentRoute.startsWith(ROUTE_HISTORY_DAILY_BASE)
                 if (!useNavigationRail) {
                     NavigationBar(
                         modifier = Modifier.navigationBarsPadding()
                     ) {
                         TopDestinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
+                            val selected = if (dest.route == ROUTE_HISTORY) {
+                                isHistorySection
+                            } else {
+                                currentRoute == dest.route
+                            }
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateToTab(dest.route) },
@@ -956,7 +1065,9 @@ fun MedTimeMainApp(
                 }
             },
             floatingActionButton = {
-                if (currentRoute != ROUTE_HISTORY) {
+                val isHistorySection = currentRoute == ROUTE_HISTORY ||
+                    currentRoute.startsWith(ROUTE_HISTORY_DAILY_BASE)
+                if (!isHistorySection) {
                     FloatingActionButton(
                         onClick = {
                             editingMedicine = null
@@ -982,10 +1093,16 @@ fun MedTimeMainApp(
                     .padding(innerPadding)
             ) {
                 if (useNavigationRail) {
+                    val isHistorySection = currentRoute == ROUTE_HISTORY ||
+                        currentRoute.startsWith(ROUTE_HISTORY_DAILY_BASE)
                     NavigationRail(modifier = Modifier.fillMaxHeight()) {
                         Spacer(modifier = Modifier.size(12.dp))
                         TopDestinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
+                            val selected = if (dest.route == ROUTE_HISTORY) {
+                                isHistorySection
+                            } else {
+                                currentRoute == dest.route
+                            }
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTab(dest.route) },
@@ -1153,9 +1270,36 @@ fun MedTimeMainApp(
                                     }
                                     composable(ROUTE_HISTORY) {
                                         HistoryScreen(
-                                            weeklySummary = data.weeklySummary,
+                                            medicines = data.medicines,
                                             doseLogs = data.doseLogs,
-                                            showMemberBadge = data.selectedMemberId == FamilyMember.ALL_ID
+                                            memberNamesById = data.memberNamesById,
+                                            onOpenDailySummary = { dateKey ->
+                                                navController.navigate("$ROUTE_HISTORY_DAILY_BASE/$dateKey")
+                                            }
+                                        )
+                                    }
+                                    composable(
+                                        route = ROUTE_HISTORY_DAILY,
+                                        arguments = listOf(navArgument("dateKey") { type = NavType.StringType })
+                                    ) { entry ->
+                                        val dateKey = entry.arguments?.getString("dateKey")
+                                            .orEmpty()
+                                            .ifBlank { todayDateKey() }
+                                        DailySummaryScreen(
+                                            dateKey = dateKey,
+                                            medicines = data.medicines,
+                                            doseLogs = data.doseLogs,
+                                            memberNamesById = data.memberNamesById,
+                                            showMemberBadge = data.selectedMemberId == FamilyMember.ALL_ID,
+                                            onBack = { navController.popBackStack() },
+                                            onSelectDate = { nextDateKey ->
+                                                navController.navigate("$ROUTE_HISTORY_DAILY_BASE/$nextDateKey") {
+                                                    popUpTo("$ROUTE_HISTORY_DAILY_BASE/$dateKey") {
+                                                        inclusive = true
+                                                    }
+                                                    launchSingleTop = true
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -1274,13 +1418,9 @@ fun MedTimeMainApp(
                                             }
                                         },
                                         onRequestNotificationPermission = requestNotificationPermission,
-                                        onRequestExactAlarmPermission = requestExactAlarmPermission,
-                                        onLogout = {
-                                            showSettingsDialog = false
-                                            onSignOut()
-                                        }
-                                        )
-                                    }
+                                        onRequestExactAlarmPermission = requestExactAlarmPermission
+                                    )
+                                }
                                 }
                             }
                         }

@@ -91,6 +91,7 @@ import com.example.model.Medicine
 import com.example.model.ScheduledDoseItem
 import com.example.model.TimeSlot
 import com.example.model.TodayDoseFilter
+import com.example.model.aggregatePowerConsumption
 import com.example.model.formatTime12h
 import com.example.ui.components.iconVector
 import com.example.ui.components.rememberSlotVisualStyle
@@ -206,6 +207,21 @@ fun TodayScreen(
         else -> state.selectedMember?.name?.trim()?.ifBlank { "Patient" } ?: "Patient"
     }
 
+    val todayScheduledPower = remember(state.todayDoses) {
+        aggregatePowerConsumption(
+            state.todayDoses
+                .filter { it.medicine.power.isNotBlank() }
+                .map { it.medicine.power to it.medicine.dosage }
+        )
+    }
+    val todayTakenPower = remember(state.todayDoses) {
+        aggregatePowerConsumption(
+            state.todayDoses
+                .filter { it.isTaken && it.medicine.power.isNotBlank() }
+                .map { it.medicine.power to it.medicine.dosage }
+        )
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
@@ -218,6 +234,8 @@ fun TodayScreen(
                 dateLabel = todayLabel,
                 takenCount = state.todayTakenCount,
                 totalCount = state.todayTotalCount,
+                takenPowerSummary = todayTakenPower,
+                scheduledPowerSummary = todayScheduledPower,
                 onOpenHistory = onOpenHistory
             )
         }
@@ -475,6 +493,8 @@ private fun AdherenceHeroCard(
     dateLabel: String,
     takenCount: Int,
     totalCount: Int,
+    takenPowerSummary: String,
+    scheduledPowerSummary: String,
     onOpenHistory: () -> Unit
 ) {
     val progressTarget = if (totalCount > 0) takenCount.toFloat() / totalCount.toFloat() else 0f
@@ -537,6 +557,30 @@ private fun AdherenceHeroCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (scheduledPowerSummary.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = heroTextColor.copy(alpha = 0.16f)
+                        ) {
+                            val intakeLabel = if (takenPowerSummary.isNotBlank()) {
+                                "Daily Intake: $takenPowerSummary / $scheduledPowerSummary"
+                            } else {
+                                "Daily Target: $scheduledPowerSummary"
+                            }
+                            Text(
+                                text = intakeLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = heroTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("daily_power_intake_badge")
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(16.dp))
@@ -1059,10 +1103,17 @@ private fun DoseScheduleCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(3.dp))
+                    val doseSubtitle = listOfNotNull(
+                        item.medicine.power.trim().takeIf { it.isNotEmpty() },
+                        item.medicine.dosage.trim().takeIf { it.isNotEmpty() },
+                        item.medicine.formDisplayName()
+                    ).joinToString(" • ")
                     Text(
-                        text = "${item.medicine.dosage} • ${item.medicine.formDisplayName()}",
+                        text = doseSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -1323,11 +1374,15 @@ private fun TodaysNextDoseActiveCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val nextMeta = listOfNotNull(
+                                nextDose.medicine.power.trim().takeIf { it.isNotEmpty() },
+                                nextDose.medicine.dosage.trim().takeIf { it.isNotEmpty() }
+                            ).joinToString(" • ")
                             Text(
                                 text = if (isNextDoseTimeReached) {
-                                    "${nextDose.medicine.dosage} • ${nextDose.mealRelation.displayName}"
+                                    "$nextMeta • ${nextDose.mealRelation.displayName}"
                                 } else {
-                                    "${nextDose.medicine.dosage} • Unlocks at ${nextDose.formattedTime}"
+                                    "$nextMeta • Unlocks at ${nextDose.formattedTime}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)

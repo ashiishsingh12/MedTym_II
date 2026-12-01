@@ -22,14 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -126,12 +125,14 @@ fun MedicineEditorSheet(
     var isCustomForm by remember(existingMedicine) { mutableStateOf(initialIsCustomForm) }
     var customFormText by remember(existingMedicine) { mutableStateOf(initialCustomFormText) }
     var name by remember(existingMedicine) { mutableStateOf(existingMedicine?.name ?: "") }
+    var power by remember(existingMedicine) { mutableStateOf(existingMedicine?.power ?: "") }
     var dosage by remember(existingMedicine) { mutableStateOf(initialDosage) }
     var isCustomDosage by remember(existingMedicine) { mutableStateOf(initialIsCustomDosage) }
     var notes by remember(existingMedicine) { mutableStateOf(existingMedicine?.notes ?: "") }
 
     var memberMenuExpanded by remember { mutableStateOf(false) }
     var formMenuExpanded by remember { mutableStateOf(false) }
+    var powerMenuExpanded by remember { mutableStateOf(false) }
     var dosageMenuExpanded by remember { mutableStateOf(false) }
 
     var morningEnabled by remember(existingMedicine) {
@@ -206,10 +207,15 @@ fun MedicineEditorSheet(
     var validationError by remember { mutableStateOf<String?>(null) }
     var activeTimePickerSlot by remember { mutableStateOf<TimeSlot?>(null) }
     var showMedicineScanner by remember { mutableStateOf(false) }
-    var scannedCandidates by remember(existingMedicine) { mutableStateOf<List<String>>(emptyList()) }
 
     val activeTypeLabel = if (isCustomForm) customFormText.trim() else form.displayName
     val activeIconCategory = if (isCustomForm) MedicineForm.inferIconCategory(customFormText) else form
+    val dependentPowerOptions = remember(isCustomForm, customFormText, form) {
+        MedicineForm.powerPresetsForType(activeTypeLabel)
+    }
+    val dynamicPowerPlaceholder = remember(isCustomForm, customFormText, form) {
+        MedicineForm.powerPlaceholderForType(activeTypeLabel)
+    }
     val dependentDosageOptions = remember(isCustomForm, customFormText, form) {
         MedicineForm.dosagePresetsForType(activeTypeLabel)
     }
@@ -224,9 +230,34 @@ fun MedicineEditorSheet(
     if (showMedicineScanner) {
         MedicineScannerDialog(
             onDismiss = { showMedicineScanner = false },
-            onMedicineScanned = { bestName, candidates ->
+            onMedicineScanned = { bestName, formStr, powerStr, dosageStr ->
                 name = bestName.take(80)
-                scannedCandidates = candidates.distinct().take(4)
+                if (powerStr.isNotBlank()) power = powerStr.take(40)
+                val inferredForm = MedicineForm.fromRawOrNull(formStr)
+                val resolvedTypeLabel = if (inferredForm != null) {
+                    form = inferredForm
+                    isCustomForm = false
+                    customFormText = ""
+                    inferredForm.displayName
+                } else if (formStr.isNotBlank()) {
+                    isCustomForm = true
+                    customFormText = formStr.take(40)
+                    customFormText
+                } else {
+                    activeTypeLabel
+                }
+                if (dosageStr.isNotBlank()) {
+                    val cleanDosage = dosageStr.take(40)
+                    val presets = MedicineForm.dosagePresetsForType(resolvedTypeLabel)
+                    val matchedPreset = presets.firstOrNull { it.equals(cleanDosage, ignoreCase = true) }
+                    if (matchedPreset != null) {
+                        dosage = matchedPreset
+                        isCustomDosage = false
+                    } else {
+                        dosage = cleanDosage
+                        isCustomDosage = true
+                    }
+                }
                 validationError = null
                 showMedicineScanner = false
             }
@@ -582,7 +613,7 @@ fun MedicineEditorSheet(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 2. SECOND: Medicine Name with Packet Scanner on the right side
+                // 2. SECOND: Medicine Name with Google Lens + Gemini strip scanner on the right side
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -590,19 +621,43 @@ fun MedicineEditorSheet(
                         validationError = null
                     },
                     label = { Text("Medicine Name") },
-                    placeholder = { Text("e.g., Metformin 500mg, Paracetamol") },
+                    placeholder = { Text("e.g., Metformin, Paracetamol, Electral") },
                     trailingIcon = {
-                        IconButton(
+                        Surface(
                             onClick = { showMedicineScanner = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                             modifier = Modifier
+                                .padding(end = 6.dp)
                                 .minimumInteractiveComponentSize()
                                 .testTag("scan_medicine_name_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.DocumentScanner,
-                                contentDescription = "Scan medicine packet",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CenterFocusStrong,
+                                    contentDescription = "Scan strip with Google Lens & Gemini",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Lens",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
                     },
                     singleLine = true,
@@ -617,59 +672,68 @@ fun MedicineEditorSheet(
                         .testTag("medicine_name_input")
                 )
 
-                AnimatedVisibility(visible = scannedCandidates.size > 1) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                    ) {
-                        Text(
-                            text = "Scanned text options (tap to switch):",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            scannedCandidates.forEach { candidate ->
-                                val isSelected = candidate.equals(name.trim(), ignoreCase = true)
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                    border = if (isSelected) {
-                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                                    } else null,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            name = candidate.take(80)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Power / Strength field adapting presets & placeholder to the selected Medicine Type
+                val powerTypeLabel = activeTypeLabel.ifBlank { "Medicine" }
+                OutlinedTextField(
+                    value = power,
+                    onValueChange = {
+                        if (it.length <= 40) power = it
+                        validationError = null
+                    },
+                    label = { Text("Power / Strength ($powerTypeLabel)") },
+                    placeholder = { Text(dynamicPowerPlaceholder) },
+                    trailingIcon = {
+                        Box {
+                            IconButton(
+                                onClick = { powerMenuExpanded = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("power_presets_switcher")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ArrowDropDown,
+                                    contentDescription = "Choose common power for $powerTypeLabel"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = powerMenuExpanded,
+                                onDismissRequest = { powerMenuExpanded = false }
+                            ) {
+                                dependentPowerOptions.forEach { preset ->
+                                    DropdownMenuItem(
+                                        text = { Text(preset) },
+                                        trailingIcon = if (power.equals(preset, ignoreCase = true)) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            power = preset
                                             validationError = null
+                                            powerMenuExpanded = false
                                         }
-                                ) {
-                                    Text(
-                                        text = candidate,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
                             }
                         }
-                    }
-                }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Next
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = medtymOutlinedFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("medicine_power_input")
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -1042,6 +1106,7 @@ fun MedicineEditorSheet(
                                         MedicineInput(
                                             name = trimmedName,
                                             dosage = trimmedDosage,
+                                            power = power.trim().take(40),
                                             form = activeIconCategory,
                                             customFormLabel = if (isCustomForm) trimmedCustomType else "",
                                             memberId = selectedMemberId,

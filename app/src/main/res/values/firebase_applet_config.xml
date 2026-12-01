@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
     <string name="firestore_database_id" translatable="false">ai-studio-android-medtime-c1ca1ab3-c520-42ef-aa6a-e44ccefe18d8</string>
+    <string name="recaptcha_site_key" translatable="false">6LdBkTsuAAAAAMN4spuiJ93N-Ct7ZmV67P81LF1E</string>
 </resources>

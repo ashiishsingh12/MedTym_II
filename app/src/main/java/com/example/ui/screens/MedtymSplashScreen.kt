@@ -3,12 +3,11 @@ package com.example.ui.screens
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -84,17 +83,16 @@ fun MedtymSplashScreen(
 ) {
     val latestContentReady by rememberUpdatedState(isContentReady)
 
-    // Continuous 0f..1f timeline for the medicine capsules/tablet choreography
+    // Strictly sequential animatables so Stage 1 (Medicines) and Stage 2 (Logo) NEVER overlap
     val medicineTimeline = remember { Animatable(0f) }
     val pulseRing = remember { Animatable(0f) }
-    val logoScale = remember { Animatable(0.58f) }
+    val logoScale = remember { Animatable(0.64f) }
     val logoAlpha = remember { Animatable(0f) }
     val haloSweep = remember { Animatable(0f) }
     val textReveal = remember { Animatable(0f) }
 
     var revealCompleted by remember { mutableStateOf(false) }
 
-    // Subtle breathing glow while waiting for initial backend snapshot (if still syncing)
     val idleTransition = rememberInfiniteTransition(label = "splash_halo_breath")
     val breathAlpha by idleTransition.animateFloat(
         initialValue = 0.72f,
@@ -107,51 +105,54 @@ fun MedtymSplashScreen(
     )
 
     LaunchedEffect(Unit) {
-        // Stage 1: Clean medicine animation first (continuous, kink-free motion)
-        val logoStartJob = launch {
-            delay(980L)
+        // STAGE 1: Medicine capsules, scored tablet & medical cross animate completely first
+        medicineTimeline.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 1250, easing = SmoothInOut)
+        )
+
+        // Brief clean beat after medicines converge & disappear
+        delay(80L)
+
+        // STAGE 2: App Logo badge, circular halo sweep, and brand name reveal smoothly
+        val logoJobs = listOf(
             launch {
                 pulseRing.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 760, easing = LinearOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 680, easing = LinearOutSlowInEasing)
                 )
-            }
+            },
             launch {
                 logoAlpha.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 480, easing = LinearOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 460, easing = LinearOutSlowInEasing)
                 )
-            }
+            },
             launch {
                 logoScale.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(durationMillis = 620, easing = SilkyEaseOut)
                 )
-            }
+            },
             launch {
                 delay(120L)
                 haloSweep.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 680, easing = SilkyEaseOut)
+                    animationSpec = tween(durationMillis = 620, easing = SilkyEaseOut)
                 )
             }
-            delay(280L)
-            textReveal.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 520, easing = SilkyEaseOut)
-            )
-            delay(360L)
-            revealCompleted = true
-        }
-
-        medicineTimeline.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 1220, easing = SmoothInOut)
         )
+        logoJobs.forEach { it.join() }
 
-        logoStartJob.join()
+        // Brand title & tagline reveal after logo settles
+        textReveal.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 480, easing = SilkyEaseOut)
+        )
+        revealCompleted = true
+        delay(320L)
 
-        // Stage 3: Wait smoothly for initial screen data if still loading (capped at 2.2s)
+        // STAGE 3: Wait cleanly for initial app content before fading into main screen
         if (!latestContentReady) {
             withTimeoutOrNull(2200L) {
                 snapshotFlow { latestContentReady }.first { it }
@@ -178,6 +179,7 @@ fun MedtymSplashScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .background(colorScheme.background)
             .background(backgroundBrush)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("startup_splash_screen"),
@@ -196,15 +198,14 @@ fun MedtymSplashScreen(
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val t = medicineTimeline.value
 
-                    // Map continuous t (0..1) into smooth entry -> orbit -> converge
-                    val enter = (t / 0.36f).coerceIn(0f, 1f)
+                    // Continuous phase 0 -> 1: enter -> orbit -> converge & fade out completely before t = 1.0
+                    val enter = (t / 0.34f).coerceIn(0f, 1f)
                     val enterEased = SilkyEaseOut.transform(enter)
-                    val converge = ((t - 0.54f) / 0.46f).coerceIn(0f, 1f)
+                    val converge = ((t - 0.56f) / 0.44f).coerceIn(0f, 1f)
                     val convergeEased = FastOutSlowInEasing.transform(converge)
 
-                    val pillAlpha = (enterEased * (1f - convergeEased)).coerceIn(0f, 1f)
+                    val pillAlpha = if (t >= 0.99f) 0f else (enterEased * (1f - convergeEased)).coerceIn(0f, 1f)
 
-                    // Calm radial backdrop glow
                     val glowStrength = (0.35f + 0.65f * enterEased).coerceIn(0f, 1f)
                     drawCircle(
                         brush = Brush.radialGradient(
@@ -219,10 +220,9 @@ fun MedtymSplashScreen(
                         center = center
                     )
 
-                    // Expanding ripple ring as the pills merge into the logo
                     val ring = pulseRing.value
                     if (ring > 0f && ring < 1f) {
-                        val ringRadius = 46.dp.toPx() + ring * 68.dp.toPx()
+                        val ringRadius = 48.dp.toPx() + ring * 66.dp.toPx()
                         drawCircle(
                             color = primaryColor.copy(alpha = (1f - ring) * 0.36f),
                             radius = ringRadius,
@@ -231,9 +231,8 @@ fun MedtymSplashScreen(
                         )
                     }
 
-                    // Sweeping circular halo ring around the revealed logo
                     val sweep = haloSweep.value
-                    if (sweep > 0f) {
+                    if (sweep > 0f && logoAlpha.value > 0.01f) {
                         val arcDiameter = 136.dp.toPx()
                         val topLeft = Offset(
                             center.x - arcDiameter / 2f,
@@ -260,15 +259,14 @@ fun MedtymSplashScreen(
                         )
                     }
 
-                    // Stage 1: Medicine capsules, scored tablet & subtle medical cross
+                    // Stage 1: Medicine elements (strictly invisible once Stage 2 starts)
                     if (pillAlpha > 0.01f) {
                         val baseOrbitRadius = 74.dp.toPx()
                         val currentRadius =
-                            (baseOrbitRadius + (1f - enterEased) * 42.dp.toPx()) * (1f - convergeEased)
-                        val orbitRad = t * 1.85f * PI.toFloat()
+                            (baseOrbitRadius + (1f - enterEased) * 40.dp.toPx()) * (1f - convergeEased)
+                        val orbitRad = t * 1.9f * PI.toFloat()
                         val pillScale = (0.72f + 0.28f * enterEased) * (1f - convergeEased * 0.65f)
 
-                        // Capsule 1 (Clinical Teal + White)
                         val angle1 = -2.35f + orbitRad
                         drawCapsulePill(
                             center = Offset(
@@ -285,7 +283,6 @@ fun MedtymSplashScreen(
                             shadowColor = capsuleShadow
                         )
 
-                        // Capsule 2 (Medical Sage + White)
                         val angle2 = 0.78f + orbitRad
                         drawCapsulePill(
                             center = Offset(
@@ -302,7 +299,6 @@ fun MedtymSplashScreen(
                             shadowColor = capsuleShadow
                         )
 
-                        // Scored Round Tablet (Slate Blue + Cream)
                         val angle3 = -0.78f + orbitRad
                         drawScoredTablet(
                             center = Offset(
@@ -318,7 +314,6 @@ fun MedtymSplashScreen(
                             shadowColor = capsuleShadow
                         )
 
-                        // Subtle Mini Medical Cross Badge
                         val angle4 = 2.35f + orbitRad
                         drawMiniMedicalCross(
                             center = Offset(
@@ -336,27 +331,29 @@ fun MedtymSplashScreen(
                     }
                 }
 
-                // Stage 2: Smooth App Logo Reveal
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = colorScheme.primaryContainer,
-                    border = BorderStroke(
-                        width = 1.5.dp,
-                        color = colorScheme.primary.copy(alpha = 0.25f)
-                    ),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .size(108.dp)
-                        .scale(logoScale.value)
-                        .alpha(logoAlpha.value)
-                        .testTag("splash_logo_badge")
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_medtime_foreground),
-                        contentDescription = "Medtym app logo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                // Stage 2: Smooth App Logo Reveal (zero shadow before alpha > 0)
+                if (logoAlpha.value > 0.01f) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = colorScheme.primaryContainer,
+                        border = BorderStroke(
+                            width = 1.5.dp,
+                            color = colorScheme.primary.copy(alpha = 0.25f)
+                        ),
+                        shadowElevation = (8f * logoAlpha.value).dp,
+                        modifier = Modifier
+                            .size(108.dp)
+                            .scale(logoScale.value)
+                            .alpha(logoAlpha.value)
+                            .testTag("splash_logo_badge")
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_medtime_foreground),
+                            contentDescription = "Medtym app logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
 
