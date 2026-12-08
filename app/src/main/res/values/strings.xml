@@ -2,6 +2,7 @@
     <string name="app_name">Medtym</string>
     <string name="nav_today">Today</string>
     <string name="nav_medicines">Timetable</string>
+    <string name="nav_records">Records</string>
     <string name="nav_history">History</string>
     <string name="add_medicine">Add Medicine</string>
     <string name="edit_medicine">Edit Medicine</string>

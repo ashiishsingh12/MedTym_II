@@ -91,9 +91,6 @@ dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
-  implementation(libs.firebase.ai)
-  implementation(libs.firebase.appcheck.debug)
-  implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
 

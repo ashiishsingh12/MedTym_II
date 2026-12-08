@@ -380,6 +380,61 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HealthRecordDoc": {
+      "title": "Health Record",
+      "description": "Blood pressure (BP min/max) or blood sugar reading scoped to a single user and family member.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberId": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": ["BP", "SUGAR"]
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Date key in yyyy-MM-dd format."
+        },
+        "hour": { "type": "integer" },
+        "minute": { "type": "integer" },
+        "systolicMax": { "type": "integer" },
+        "diastolicMin": { "type": "integer" },
+        "sugarCategory": {
+          "type": "string",
+          "enum": [
+            "BEFORE_BREAKFAST",
+            "AFTER_BREAKFAST",
+            "BEFORE_LUNCH",
+            "AFTER_LUNCH",
+            "BEFORE_DINNER",
+            "AFTER_DINNER"
+          ]
+        },
+        "sugarReading": { "type": "number" },
+        "remarks": { "type": "string" },
+        "recordedAtEpochMillis": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "memberId",
+        "type",
+        "dateKey",
+        "hour",
+        "minute",
+        "remarks",
+        "recordedAtEpochMillis",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -402,6 +457,10 @@
     "/users/{userId}/doseLogs/{logId}": {
       "schema": { "$ref": "#/entities/DoseLogDoc" },
       "description": "Daily taken and skipped dose logs strictly isolated per user."
+    },
+    "/users/{userId}/healthRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/HealthRecordDoc" },
+      "description": "Blood pressure and blood sugar health records strictly isolated per user."
     }
   }
 }

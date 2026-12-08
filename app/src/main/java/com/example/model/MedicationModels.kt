@@ -409,6 +409,92 @@ data class DoseLog(
     fun statusEnum(): DoseStatus = DoseStatus.fromRaw(status)
 }
 
+enum class HealthRecordType(val displayName: String) {
+    BP("BP"),
+    SUGAR("Sugar");
+
+    companion object {
+        fun fromRaw(raw: String?): HealthRecordType =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: BP
+    }
+}
+
+enum class SugarCategory(val displayName: String) {
+    BEFORE_BREAKFAST("Before Breakfast"),
+    AFTER_BREAKFAST("After Breakfast"),
+    BEFORE_LUNCH("Before Lunch"),
+    AFTER_LUNCH("After Lunch"),
+    BEFORE_DINNER("Before Dinner"),
+    AFTER_DINNER("After Dinner");
+
+    val isBeforeMeal: Boolean
+        get() = this == BEFORE_BREAKFAST || this == BEFORE_LUNCH || this == BEFORE_DINNER
+
+    companion object {
+        fun fromRaw(raw: String?): SugarCategory =
+            entries.firstOrNull {
+                it.name.equals(raw?.trim(), ignoreCase = true) ||
+                    it.displayName.equals(raw?.trim(), ignoreCase = true)
+            } ?: BEFORE_BREAKFAST
+    }
+}
+
+data class HealthRecord(
+    val id: String = "",
+    val memberId: String = FamilyMember.SELF_ID,
+    val type: String = HealthRecordType.BP.name,
+    val dateKey: String = "",
+    val hour: Int = 8,
+    val minute: Int = 0,
+    val systolicMax: Int? = null,
+    val diastolicMin: Int? = null,
+    val sugarCategory: String = "",
+    val sugarReading: Double? = null,
+    val remarks: String = "",
+    val recordedAtEpochMillis: Long = 0L
+) {
+    fun typeEnum(): HealthRecordType = HealthRecordType.fromRaw(type)
+    fun sugarCategoryEnum(): SugarCategory = SugarCategory.fromRaw(sugarCategory)
+    fun formattedTime(): String = formatTime12h(hour, minute)
+}
+
+data class HealthRecordInput(
+    val memberId: String = FamilyMember.SELF_ID,
+    val type: HealthRecordType,
+    val dateKey: String,
+    val hour: Int,
+    val minute: Int,
+    val systolicMax: Int? = null,
+    val diastolicMin: Int? = null,
+    val sugarCategory: SugarCategory? = null,
+    val sugarReading: Double? = null,
+    val remarks: String = ""
+)
+
+fun computeRecordedAtEpochMillis(dateKey: String, hour: Int, minute: Int): Long {
+    return try {
+        val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val parsed = parser.parse(dateKey) ?: return System.currentTimeMillis()
+        Calendar.getInstance().apply {
+            time = parsed
+            set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+            set(Calendar.MINUTE, minute.coerceIn(0, 59))
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    } catch (_: Exception) {
+        System.currentTimeMillis()
+    }
+}
+
+fun formatSugarValue(value: Double): String {
+    return if (value % 1.0 == 0.0) {
+        value.toInt().toString()
+    } else {
+        String.format(Locale.US, "%.1f", value)
+    }
+}
+
 data class MedicineInput(
     val name: String,
     val dosage: String,

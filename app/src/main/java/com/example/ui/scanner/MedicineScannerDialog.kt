@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -16,12 +17,15 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -43,10 +47,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -64,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,6 +90,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -95,22 +101,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
-
-private val LensBlue = Color(0xFF4285F4)
-private val LensRed = Color(0xFFEA4335)
-private val LensYellow = Color(0xFFFBBC05)
-private val LensGreen = Color(0xFF34A853)
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun MedicineScannerDialog(
     onDismiss: () -> Unit,
-    onMedicineScanned: (name: String, form: String, power: String, dosage: String) -> Unit
+    onMedicineScanned: (name: String, power: String) -> Unit
 ) {
     BackHandler(onBack = onDismiss)
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -120,9 +127,24 @@ fun MedicineScannerDialog(
     }
 
     var permissionRequestedOnce by remember { mutableStateOf(false) }
-    var isProcessingAI by remember { mutableStateOf(false) }
+    var isProcessingManualScan by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var liveDetected by remember { mutableStateOf<OcrMedicineResult?>(null) }
+    var autoFillTriggered by remember { mutableStateOf(false) }
+
+    val isFrameBusy = remember { AtomicBoolean(false) }
+    var lastAnalyzedMs by remember { mutableLongStateOf(0L) }
+    var lastCandidateName by remember { mutableStateOf("") }
+    var lastCandidatePower by remember { mutableStateOf("") }
+    var stableHitCount by remember { mutableStateOf(0) }
+
+    val deliverScanResult: (OcrMedicineResult) -> Unit = { result ->
+        if (!autoFillTriggered && result.name.isNotBlank()) {
+            autoFillTriggered = true
+            onMedicineScanned(result.name, result.power)
+        }
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -130,7 +152,7 @@ fun MedicineScannerDialog(
         hasCameraPermission = granted
         permissionRequestedOnce = true
         statusMessage = if (!granted) {
-            "Camera access declined. Pick a strip photo from Gallery to scan with Gemini Lens."
+            "Camera access declined. Pick a strip photo from Gallery to scan with OCR."
         } else {
             null
         }
@@ -140,8 +162,8 @@ fun MedicineScannerDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        isProcessingAI = true
-        statusMessage = "Google Lens • Reading strip details with Gemini AI..."
+        isProcessingManualScan = true
+        statusMessage = "OCR Reader is scanning photo..."
         scope.launch {
             val bitmap = withContext(Dispatchers.IO) {
                 runCatching {
@@ -151,21 +173,17 @@ fun MedicineScannerDialog(
                 }.getOrNull()
             }
             if (bitmap == null) {
-                isProcessingAI = false
+                isProcessingManualScan = false
                 statusMessage = "Could not load selected image."
                 return@launch
             }
 
-            val result = GeminiPacketScanner.analyzePacket(bitmap)
-            isProcessingAI = false
+            val result = OcrPacketScanner.recognizeFromBitmap(bitmap)
+            isProcessingManualScan = false
             result.onSuccess { data ->
-                if (data.name.isNotBlank()) {
-                    onMedicineScanned(data.name, data.form, data.power, data.dosage)
-                } else {
-                    statusMessage = "Could not identify medicine details. Please try a clearer photo."
-                }
+                deliverScanResult(data)
             }.onFailure { err ->
-                statusMessage = err.localizedMessage ?: "Gemini Lens analysis failed. Please retry."
+                statusMessage = err.localizedMessage ?: "OCR scan could not read text. Try a clearer photo."
             }
         }
     }
@@ -189,14 +207,68 @@ fun MedicineScannerDialog(
                 .testTag("medicine_scanner_dialog")
         ) {
             if (hasCameraPermission) {
+                val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
                 val cameraController = remember(context) {
                     LifecycleCameraController(context).apply {
                         cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-                        setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+                        setEnabledUseCases(
+                            CameraController.IMAGE_ANALYSIS or CameraController.IMAGE_CAPTURE
+                        )
                     }
                 }
 
-                DisposableEffect(cameraController, lifecycleOwner) {
+                DisposableEffect(cameraController, lifecycleOwner, analysisExecutor) {
+                    cameraController.setImageAnalysisAnalyzer(analysisExecutor) { imageProxy ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (
+                            autoFillTriggered ||
+                            isProcessingManualScan ||
+                            now - lastAnalyzedMs < 420L ||
+                            !isFrameBusy.compareAndSet(false, true)
+                        ) {
+                            imageProxy.close()
+                            return@setImageAnalysisAnalyzer
+                        }
+
+                        lastAnalyzedMs = now
+                        OcrPacketScanner.processImageProxy(imageProxy) { parsed ->
+                            mainExecutor.execute {
+                                isFrameBusy.set(false)
+                                if (autoFillTriggered || isProcessingManualScan || parsed == null) {
+                                    return@execute
+                                }
+
+                                liveDetected = parsed
+                                val matchesPrevName = parsed.name.equals(lastCandidateName, ignoreCase = true)
+                                val resolvedPower = parsed.power.ifBlank {
+                                    if (matchesPrevName) lastCandidatePower else ""
+                                }
+
+                                if (matchesPrevName) {
+                                    stableHitCount += 1
+                                    if (parsed.power.isNotBlank()) {
+                                        lastCandidatePower = parsed.power
+                                    }
+                                } else {
+                                    lastCandidateName = parsed.name
+                                    lastCandidatePower = parsed.power
+                                    stableHitCount = 1
+                                }
+
+                                val shouldAutoFill = (resolvedPower.isNotBlank() && stableHitCount >= 2) ||
+                                    stableHitCount >= 3
+                                if (shouldAutoFill) {
+                                    deliverScanResult(
+                                        OcrMedicineResult(
+                                            name = parsed.name,
+                                            power = resolvedPower
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     runCatching {
                         cameraController.bindToLifecycle(lifecycleOwner)
                     }.onFailure {
@@ -204,7 +276,9 @@ fun MedicineScannerDialog(
                     }
 
                     onDispose {
+                        runCatching { cameraController.clearImageAnalysisAnalyzer() }
                         runCatching { cameraController.unbind() }
+                        runCatching { analysisExecutor.shutdown() }
                     }
                 }
 
@@ -223,8 +297,9 @@ fun MedicineScannerDialog(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                LensViewfinderOverlay(
-                    accentColor = LensBlue,
+                OcrViewfinderOverlay(
+                    accentColor = primaryColor,
+                    cornerColor = secondaryColor,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -249,7 +324,7 @@ fun MedicineScannerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Close Google Lens scanner",
+                                contentDescription = "Close OCR scanner",
                                 tint = Color.White
                             )
                         }
@@ -257,22 +332,22 @@ fun MedicineScannerDialog(
 
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = Color.Black.copy(alpha = 0.60f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                        color = Color.Black.copy(alpha = 0.64f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.CenterFocusStrong,
+                                imageVector = Icons.Filled.DocumentScanner,
                                 contentDescription = null,
-                                tint = LensBlue,
+                                tint = secondaryColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Google Lens",
+                                text = "OCR Reader",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold
@@ -280,33 +355,22 @@ fun MedicineScannerDialog(
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = LensBlue.copy(alpha = 0.24f)
+                                color = primaryColor.copy(alpha = 0.28f)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                Text(
+                                    text = "Auto-Fill",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = LensYellow,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = "Gemini",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                                )
                             }
                         }
                     }
 
                     Surface(
                         shape = CircleShape,
-                        color = if (torchEnabled) LensYellow.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.50f)
+                        color = if (torchEnabled) Color(0xFFFBBC05).copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.50f)
                     ) {
                         IconButton(
                             onClick = { torchEnabled = !torchEnabled },
@@ -326,12 +390,56 @@ fun MedicineScannerDialog(
                 // Bottom Deck
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 20.dp, vertical = 22.dp)
                 ) {
+                    AnimatedVisibility(
+                        visible = liveDetected != null && !isProcessingManualScan,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        liveDetected?.let { detected ->
+                            Surface(
+                                onClick = { deliverScanResult(detected) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = primaryColor.copy(alpha = 0.92f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("scanner_live_detected_pill")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    val summary = if (detected.power.isNotBlank()) {
+                                        "Detected: ${detected.name} • ${detected.power}"
+                                    } else {
+                                        "Detected: ${detected.name} (tap to fill)"
+                                    }
+                                    Text(
+                                        text = summary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (!statusMessage.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -340,7 +448,7 @@ fun MedicineScannerDialog(
                             Text(
                                 text = statusMessage!!,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isProcessingAI) Color(0xFFD2E3FC) else Color(0xFFFFD6D6),
+                                color = if (isProcessingManualScan) Color(0xFFD2E3FC) else Color(0xFFFFD6D6),
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                             )
@@ -348,10 +456,10 @@ fun MedicineScannerDialog(
                     } else {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color.Black.copy(alpha = 0.55f)
+                            color = Color.Black.copy(alpha = 0.56f)
                         ) {
                             Text(
-                                text = "Point at medicine strip, sachet, or bottle to auto-fill Name, Type, Power & Dosage",
+                                text = "Point camera at medicine strip — Name & Power will auto-fill automatically",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.92f),
                                 textAlign = TextAlign.Center,
@@ -371,7 +479,7 @@ fun MedicineScannerDialog(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            enabled = !isProcessingAI,
+                            enabled = !isProcessingManualScan,
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = Color.Black.copy(alpha = 0.50f),
@@ -394,10 +502,9 @@ fun MedicineScannerDialog(
 
                         Button(
                             onClick = {
-                                if (isProcessingAI) return@Button
-                                isProcessingAI = true
-                                statusMessage = "Gemini Lens is reading strip details..."
-                                val mainExecutor = ContextCompat.getMainExecutor(context)
+                                if (isProcessingManualScan) return@Button
+                                isProcessingManualScan = true
+                                statusMessage = "Reading medicine name & power..."
                                 cameraController.takePicture(
                                     mainExecutor,
                                     object : ImageCapture.OnImageCapturedCallback() {
@@ -407,46 +514,36 @@ fun MedicineScannerDialog(
                                                 image.close()
                                                 if (bitmap == null) {
                                                     withContext(Dispatchers.Main) {
-                                                        isProcessingAI = false
+                                                        isProcessingManualScan = false
                                                         statusMessage = "Failed to capture image. Please retry."
                                                     }
                                                     return@launch
                                                 }
 
-                                                val result = GeminiPacketScanner.analyzePacket(bitmap)
+                                                val result = OcrPacketScanner.recognizeFromBitmap(bitmap)
                                                 withContext(Dispatchers.Main) {
-                                                    isProcessingAI = false
+                                                    isProcessingManualScan = false
                                                     result.onSuccess { data ->
-                                                        if (data.name.isNotBlank()) {
-                                                            onMedicineScanned(
-                                                                data.name,
-                                                                data.form,
-                                                                data.power,
-                                                                data.dosage
-                                                            )
-                                                        } else {
-                                                            statusMessage =
-                                                                "Could not read medicine details from strip. Try a closer shot."
-                                                        }
+                                                        deliverScanResult(data)
                                                     }.onFailure { err ->
                                                         statusMessage = err.localizedMessage
-                                                            ?: "Gemini Lens analysis failed. Please retry."
+                                                            ?: "Could not read text clearly. Hold closer and retry."
                                                     }
                                                 }
                                             }
                                         }
 
                                         override fun onError(exception: ImageCaptureException) {
-                                            isProcessingAI = false
+                                            isProcessingManualScan = false
                                             statusMessage = "Camera capture failed. Try picking a photo from Gallery."
                                         }
                                     }
                                 )
                             },
-                            enabled = !isProcessingAI,
+                            enabled = !isProcessingManualScan,
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = LensBlue,
+                                containerColor = primaryColor,
                                 contentColor = Color.White
                             ),
                             contentPadding = PaddingValues(vertical = 14.dp),
@@ -455,28 +552,28 @@ fun MedicineScannerDialog(
                                 .minimumInteractiveComponentSize()
                                 .testTag("scanner_capture_button")
                         ) {
-                            if (isProcessingAI) {
+                            if (isProcessingManualScan) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
                                     color = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Analyzing strip...")
+                                Text("Scanning...")
                             } else {
                                 Icon(
-                                    imageVector = Icons.Filled.CenterFocusStrong,
+                                    imageVector = Icons.Filled.DocumentScanner,
                                     contentDescription = null,
                                     modifier = Modifier.size(19.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Scan with Lens", fontWeight = FontWeight.SemiBold)
+                                Text("Scan & Fill", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
             } else {
-                // Permission Denied / Gallery Lens View
+                // Permission Denied / Gallery OCR View
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -494,7 +591,7 @@ fun MedicineScannerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Close Google Lens scanner",
+                                contentDescription = "Close OCR scanner",
                                 tint = Color.White
                             )
                         }
@@ -507,22 +604,22 @@ fun MedicineScannerDialog(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = LensBlue.copy(alpha = 0.20f),
-                            border = BorderStroke(1.5.dp, LensBlue.copy(alpha = 0.55f)),
+                            color = primaryColor.copy(alpha = 0.20f),
+                            border = BorderStroke(1.5.dp, primaryColor.copy(alpha = 0.55f)),
                             modifier = Modifier.size(84.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.CenterFocusStrong,
+                                    imageVector = Icons.Filled.DocumentScanner,
                                     contentDescription = null,
-                                    tint = Color(0xFF8AB4F8),
+                                    tint = secondaryColor,
                                     modifier = Modifier.size(40.dp)
                                 )
                             }
                         }
 
                         Text(
-                            text = "Google Lens • Gemini AI",
+                            text = "OCR Medicine Reader",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -531,25 +628,25 @@ fun MedicineScannerDialog(
 
                         Text(
                             text = statusMessage
-                                ?: "Point at a medicine strip, sachet, or bottle to auto-fill Name, Type, Power (mg/gm), and Dosage.",
+                                ?: "Point at a medicine strip, sachet, or bottle to automatically fill Medicine Name & Power.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.82f),
                             textAlign = TextAlign.Center
                         )
 
-                        if (isProcessingAI) {
+                        if (isProcessingManualScan) {
                             Spacer(modifier = Modifier.height(6.dp))
-                            CircularProgressIndicator(color = Color(0xFF8AB4F8))
+                            CircularProgressIndicator(color = secondaryColor)
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Button(
                             onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
-                            enabled = !isProcessingAI,
+                            enabled = !isProcessingManualScan,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = LensBlue,
+                                containerColor = primaryColor,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
@@ -563,7 +660,7 @@ fun MedicineScannerDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Enable Camera Lens")
+                            Text("Enable Camera OCR")
                         }
 
                         OutlinedButton(
@@ -572,7 +669,7 @@ fun MedicineScannerDialog(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            enabled = !isProcessingAI,
+                            enabled = !isProcessingManualScan,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
@@ -613,23 +710,24 @@ private fun imageProxyToBitmap(image: ImageProxy): Bitmap? {
 }
 
 @Composable
-private fun LensViewfinderOverlay(
+private fun OcrViewfinderOverlay(
     accentColor: Color,
+    cornerColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "lens_scanner_line")
+    val transition = rememberInfiniteTransition(label = "ocr_scanner_line")
     val lineProgress by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "lens_sweep"
+        label = "ocr_sweep"
     )
 
     Canvas(modifier = modifier) {
-        val boxWidth = (size.width * 0.84f).coerceAtMost(360.dp.toPx())
+        val boxWidth = (size.width * 0.86f).coerceAtMost(360.dp.toPx())
         val boxHeight = (boxWidth * 0.56f).coerceAtLeast(180.dp.toPx())
         val left = (size.width - boxWidth) / 2f
         val top = (size.height - boxHeight) / 2f - 28.dp.toPx()
@@ -659,29 +757,37 @@ private fun LensViewfinderOverlay(
         )
 
         val bracketLen = 30.dp.toPx()
-        val strokeW = 4.2.dp.toPx()
+        val strokeW = 4.dp.toPx()
 
-        // Google Lens 4-color rounded corners
-        // Top-left (Blue)
-        drawLine(LensBlue, Offset(left, top + radius), Offset(left, top + bracketLen), strokeW, StrokeCap.Round)
-        drawLine(LensBlue, Offset(left + radius, top), Offset(left + bracketLen, top), strokeW, StrokeCap.Round)
-        // Top-right (Red)
-        drawLine(LensRed, Offset(right, top + radius), Offset(right, top + bracketLen), strokeW, StrokeCap.Round)
-        drawLine(LensRed, Offset(right - radius, top), Offset(right - bracketLen, top), strokeW, StrokeCap.Round)
-        // Bottom-left (Yellow)
-        drawLine(LensYellow, Offset(left, bottom - radius), Offset(left, bottom - bracketLen), strokeW, StrokeCap.Round)
-        drawLine(LensYellow, Offset(left + radius, bottom), Offset(left + bracketLen, bottom), strokeW, StrokeCap.Round)
-        // Bottom-right (Green)
-        drawLine(LensGreen, Offset(right, bottom - radius), Offset(right, bottom - bracketLen), strokeW, StrokeCap.Round)
-        drawLine(LensGreen, Offset(right - radius, bottom), Offset(right - bracketLen, bottom), strokeW, StrokeCap.Round)
+        // Top-left
+        drawLine(accentColor, Offset(left, top + radius), Offset(left, top + bracketLen), strokeW, StrokeCap.Round)
+        drawLine(accentColor, Offset(left + radius, top), Offset(left + bracketLen, top), strokeW, StrokeCap.Round)
+        // Top-right
+        drawLine(cornerColor, Offset(right, top + radius), Offset(right, top + bracketLen), strokeW, StrokeCap.Round)
+        drawLine(cornerColor, Offset(right - radius, top), Offset(right - bracketLen, top), strokeW, StrokeCap.Round)
+        // Bottom-left
+        drawLine(cornerColor, Offset(left, bottom - radius), Offset(left, bottom - bracketLen), strokeW, StrokeCap.Round)
+        drawLine(cornerColor, Offset(left + radius, bottom), Offset(left + bracketLen, bottom), strokeW, StrokeCap.Round)
+        // Bottom-right
+        drawLine(accentColor, Offset(right, bottom - radius), Offset(right, bottom - bracketLen), strokeW, StrokeCap.Round)
+        drawLine(accentColor, Offset(right - radius, bottom), Offset(right - bracketLen, bottom), strokeW, StrokeCap.Round)
 
         val scanY = top + 14.dp.toPx() + lineProgress * (boxHeight - 28.dp.toPx())
         drawLine(
-            color = accentColor.copy(alpha = 0.85f),
+            color = secondaryHighlight(accentColor, cornerColor),
             start = Offset(left + 16.dp.toPx(), scanY),
             end = Offset(right - 16.dp.toPx(), scanY),
             strokeWidth = 2.6.dp.toPx(),
             cap = StrokeCap.Round
         )
     }
+}
+
+private fun secondaryHighlight(primary: Color, secondary: Color): Color {
+    return Color(
+        red = (primary.red + secondary.red) / 2f,
+        green = (primary.green + secondary.green) / 2f,
+        blue = (primary.blue + secondary.blue) / 2f,
+        alpha = 0.90f
+    )
 }

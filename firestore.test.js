@@ -117,6 +117,44 @@ function validDoseLogCreate(uid, overrides = {}) {
   };
 }
 
+function validHealthRecordBpCreate(uid, overrides = {}) {
+  const ts = pastTimestamp(10000);
+  return {
+    userId: uid,
+    memberId: "self",
+    type: "BP",
+    dateKey: "2026-11-25",
+    hour: 8,
+    minute: 30,
+    systolicMax: 120,
+    diastolicMin: 80,
+    remarks: "Morning check",
+    recordedAtEpochMillis: Date.now() - 1000,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validHealthRecordSugarCreate(uid, overrides = {}) {
+  const ts = pastTimestamp(10000);
+  return {
+    userId: uid,
+    memberId: "self",
+    type: "SUGAR",
+    dateKey: "2026-11-25",
+    hour: 9,
+    minute: 15,
+    sugarCategory: "AFTER_BREAKFAST",
+    sugarReading: 132.5,
+    remarks: "2 hrs after breakfast",
+    recordedAtEpochMillis: Date.now() - 1000,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -541,6 +579,79 @@ test("Owner can CRUD DoseLogs, run memberId query, and invalid states are reject
   await assertSucceeds(logsCol.doc(logId).delete());
 });
 
+test("Owner can CRUD BP and Sugar HealthRecords and invalid states are rejected", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const recordsCol = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("healthRecords");
+
+  // Empty list succeeds
+  await assertSucceeds(recordsCol.get());
+
+  // Valid BP create & update
+  await assertSucceeds(recordsCol.doc("bp_1").set(validHealthRecordBpCreate(ALICE_UID)));
+  await assertSucceeds(
+    recordsCol.doc("bp_1").update({
+      systolicMax: 124,
+      diastolicMin: 82,
+      remarks: "Retested after rest",
+      updatedAt: pastTimestamp(1000),
+    })
+  );
+
+  // Valid Sugar create & update
+  await assertSucceeds(recordsCol.doc("sugar_1").set(validHealthRecordSugarCreate(ALICE_UID)));
+  await assertSucceeds(
+    recordsCol.doc("sugar_1").update({
+      sugarCategory: "BEFORE_LUNCH",
+      sugarReading: 110,
+      remarks: "Fasting pre-lunch",
+      updatedAt: pastTimestamp(1000),
+    })
+  );
+
+  // Query by memberId (used on member removal)
+  await assertSucceeds(recordsCol.where("memberId", "==", "self").get());
+
+  // Reject BP where systolicMax <= diastolicMin
+  await assertFails(
+    recordsCol.doc("bp_bad_range").set(
+      validHealthRecordBpCreate(ALICE_UID, { systolicMax: 80, diastolicMin: 90 })
+    )
+  );
+
+  // Reject BP with sugar fields
+  await assertFails(
+    recordsCol.doc("bp_mixed").set(
+      validHealthRecordBpCreate(ALICE_UID, { sugarCategory: "BEFORE_BREAKFAST" })
+    )
+  );
+
+  // Reject invalid sugar category or out-of-range reading
+  await assertFails(
+    recordsCol.doc("sugar_bad_cat").set(
+      validHealthRecordSugarCreate(ALICE_UID, { sugarCategory: "MIDNIGHT" })
+    )
+  );
+  await assertFails(
+    recordsCol.doc("sugar_bad_val").set(
+      validHealthRecordSugarCreate(ALICE_UID, { sugarReading: 3 })
+    )
+  );
+
+  // Reject changing immutable type on update
+  await assertFails(
+    recordsCol.doc("bp_1").update({
+      type: "SUGAR",
+      updatedAt: pastTimestamp(500),
+    })
+  );
+
+  await assertSucceeds(recordsCol.doc("bp_1").delete());
+  await assertSucceeds(recordsCol.doc("sugar_1").delete());
+});
+
 test("Strict cross-user isolation: Bob cannot read, list, create, update, or delete Alice's data", async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
@@ -552,6 +663,10 @@ test("Strict cross-user isolation: Bob cannot read, list, create, update, or del
       .collection("doseLogs")
       .doc("2026-11-25_MORNING_med_1")
       .set(validDoseLogCreate(ALICE_UID));
+    await aliceRef
+      .collection("healthRecords")
+      .doc("bp_1")
+      .set(validHealthRecordBpCreate(ALICE_UID));
   });
 
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
@@ -601,4 +716,18 @@ test("Strict cross-user isolation: Bob cannot read, list, create, update, or del
     })
   );
   await assertFails(aliceFromBob.collection("doseLogs").doc("2026-11-25_MORNING_med_1").delete());
+
+  // HealthRecords isolation
+  await assertFails(aliceFromBob.collection("healthRecords").doc("bp_1").get());
+  await assertFails(aliceFromBob.collection("healthRecords").get());
+  await assertFails(
+    aliceFromBob.collection("healthRecords").doc("bob_bp").set(validHealthRecordBpCreate(BOB_UID))
+  );
+  await assertFails(
+    aliceFromBob.collection("healthRecords").doc("bp_1").update({
+      systolicMax: 150,
+      updatedAt: pastTimestamp(1000),
+    })
+  );
+  await assertFails(aliceFromBob.collection("healthRecords").doc("bp_1").delete());
 });

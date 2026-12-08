@@ -54,11 +54,13 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -140,6 +142,7 @@ import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.MedicineEditorSheet
 import com.example.ui.screens.MedicinesScreen
 import com.example.ui.screens.MedtymSplashScreen
+import com.example.ui.screens.RecordsScreen
 import com.example.ui.screens.SettingsDialog
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.VerifyEmailScreen
@@ -148,9 +151,6 @@ import com.example.ui.viewmodel.MedTimeViewModel
 import com.example.ui.viewmodel.UiState
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
-import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -160,6 +160,7 @@ import kotlinx.coroutines.tasks.await
 
 const val ROUTE_TODAY = "today"
 const val ROUTE_TIMETABLE = "timetable"
+const val ROUTE_RECORDS = "records"
 const val ROUTE_HISTORY = "history"
 const val ROUTE_HISTORY_DAILY_BASE = "history_daily"
 const val ROUTE_HISTORY_DAILY = "$ROUTE_HISTORY_DAILY_BASE/{dateKey}"
@@ -188,6 +189,13 @@ private val TopDestinations = listOf(
         testTag = "nav_tab_timetable"
     ),
     NavDestinationItem(
+        route = ROUTE_RECORDS,
+        labelRes = R.string.nav_records,
+        selectedIcon = Icons.Filled.MonitorHeart,
+        unselectedIcon = Icons.Outlined.MonitorHeart,
+        testTag = "nav_tab_records"
+    ),
+    NavDestinationItem(
         route = ROUTE_HISTORY,
         labelRes = R.string.nav_history,
         selectedIcon = Icons.Filled.History,
@@ -199,9 +207,6 @@ private val TopDestinations = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure Firebase App Check before any UI, ViewModels, or Firebase operations
-        configureAppCheck(this, intent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splashScreenView ->
@@ -260,63 +265,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-}
-
-private const val APPCHECK_TAG = "AppCheckInit"
-private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
-private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
-private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
-private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
-
-fun configureAppCheck(context: Context, intent: Intent?) {
-    try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
-        }
-
-        if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-            if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
-                )
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
-                    .commit()
-                Log.d(APPCHECK_TAG, "App Check debug secret configured successfully.")
-            } else {
-                Log.w(APPCHECK_TAG, "No debug token found in Intent extra.")
-            }
-
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            Log.d(APPCHECK_TAG, "DebugAppCheckProviderFactory installed.")
-        } else {
-            val resId = context.resources.getIdentifier(
-                RECAPTCHA_SITE_KEY_RES,
-                "string",
-                context.packageName
-            )
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
-                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                    )
-                    Log.d(APPCHECK_TAG, "RecaptchaAppCheckProviderFactory installed.")
-                } else {
-                    Log.e(APPCHECK_TAG, "recaptcha_site_key resource string is blank.")
-                }
-            } else {
-                Log.e(APPCHECK_TAG, "recaptcha_site_key string resource not found in package.")
-            }
-        }
-    } catch (e: Exception) {
-        Log.e(APPCHECK_TAG, "Failed to initialize Firebase App Check", e)
     }
 }
 
@@ -1065,9 +1013,8 @@ fun MedTimeMainApp(
                 }
             },
             floatingActionButton = {
-                val isHistorySection = currentRoute == ROUTE_HISTORY ||
-                    currentRoute.startsWith(ROUTE_HISTORY_DAILY_BASE)
-                if (!isHistorySection) {
+                val showMedicineFab = currentRoute == ROUTE_TODAY || currentRoute == ROUTE_TIMETABLE
+                if (showMedicineFab) {
                     FloatingActionButton(
                         onClick = {
                             editingMedicine = null
@@ -1266,6 +1213,25 @@ fun MedTimeMainApp(
                                                     }
                                                 }
                                             }
+                                        )
+                                    }
+                                    composable(ROUTE_RECORDS) {
+                                        val isAllMembers = data.selectedMemberId == FamilyMember.ALL_ID
+                                        val defaultRecordMemberId = if (isAllMembers) {
+                                            FamilyMember.SELF_ID
+                                        } else {
+                                            data.selectedMemberId
+                                        }
+                                        RecordsScreen(
+                                            records = data.healthRecords,
+                                            familyMembers = data.familyMembers,
+                                            memberNamesById = data.memberNamesById,
+                                            defaultMemberId = defaultRecordMemberId,
+                                            showMemberBadge = isAllMembers,
+                                            activeMemberLabel = if (isAllMembers) "All Family" else (data.selectedMember?.name ?: "Self"),
+                                            isSaving = isSaving,
+                                            onSaveRecord = viewModel::saveHealthRecord,
+                                            onDeleteRecord = viewModel::deleteHealthRecord
                                         )
                                     }
                                     composable(ROUTE_HISTORY) {

@@ -126,6 +126,47 @@ service cloud.firestore {
              data.takenAtEpochMillis is int && data.takenAtEpochMillis >= 0;
     }
 
+    function isValidSugarCategory(v) {
+      return v is string && v in [
+        'BEFORE_BREAKFAST',
+        'AFTER_BREAKFAST',
+        'BEFORE_LUNCH',
+        'AFTER_LUNCH',
+        'BEFORE_DINNER',
+        'AFTER_DINNER'
+      ];
+    }
+
+    function isValidHealthRecord(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidId(data.memberId) &&
+             data.type is string && data.type in ['BP', 'SUGAR'] &&
+             isValidDateKey(data.dateKey) &&
+             isValidHour(data.hour) &&
+             isValidMinute(data.minute) &&
+             data.remarks is string && data.remarks.size() <= 200 &&
+             data.recordedAtEpochMillis is int && data.recordedAtEpochMillis >= 0 &&
+             (
+               (
+                 data.type == 'BP' &&
+                 data.systolicMax is int && data.systolicMax >= 30 && data.systolicMax <= 350 &&
+                 data.diastolicMin is int && data.diastolicMin >= 20 && data.diastolicMin <= 250 &&
+                 data.systolicMax > data.diastolicMin &&
+                 (!('sugarCategory' in data) || data.sugarCategory == null) &&
+                 (!('sugarReading' in data) || data.sugarReading == null)
+               ) ||
+               (
+                 data.type == 'SUGAR' &&
+                 isValidSugarCategory(data.sugarCategory) &&
+                 data.sugarReading is number &&
+                 data.sugarReading >= 10 && data.sugarReading <= 1000 &&
+                 (!('systolicMax' in data) || data.systolicMax == null) &&
+                 (!('diastolicMin' in data) || data.diastolicMin == null)
+               )
+             );
+    }
+
     match /usernames/{username} {
       allow get: if isValidUsername(username);
       allow list: if false;
@@ -320,6 +361,48 @@ service cloud.firestore {
                          );
 
         allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      match /healthRecords/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'memberId', 'type', 'dateKey',
+                           'hour', 'minute', 'remarks', 'recordedAtEpochMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'memberId', 'type', 'dateKey',
+                           'hour', 'minute',
+                           'systolicMax', 'diastolicMin',
+                           'sugarCategory', 'sugarReading',
+                           'remarks', 'recordedAtEpochMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidHealthRecord(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         isValidHealthRecord(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().type == existing().type &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'memberId', 'dateKey', 'hour', 'minute',
+                           'systolicMax', 'diastolicMin',
+                           'sugarCategory', 'sugarReading',
+                           'remarks', 'recordedAtEpochMillis',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(recordId);
       }
     }
   }

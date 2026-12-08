@@ -4,11 +4,14 @@ import androidx.annotation.Keep
 import com.example.model.DoseLog
 import com.example.model.DoseStatus
 import com.example.model.FamilyMember
+import com.example.model.HealthRecord
+import com.example.model.HealthRecordType
 import com.example.model.MealRelation
 import com.example.model.Medicine
 import com.example.model.MedicineForm
 import com.example.model.RecurrenceEndType
 import com.example.model.RecurrenceFrequency
+import com.example.model.SugarCategory
 import com.example.model.TimeSlot
 import com.example.model.UserProfile
 import com.google.firebase.Timestamp
@@ -189,6 +192,41 @@ data class DoseLogDoc(
         status = DoseStatus.fromRaw(status).name,
         scheduledTimeLabel = scheduledTimeLabel,
         takenAtEpochMillis = takenAtEpochMillis
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class HealthRecordDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val memberId: String = FamilyMember.SELF_ID,
+    val type: String = HealthRecordType.BP.name,
+    val dateKey: String = "",
+    val hour: Long = 8L,
+    val minute: Long = 0L,
+    val systolicMax: Long? = null,
+    val diastolicMin: Long? = null,
+    val sugarCategory: String? = null,
+    val sugarReading: Double? = null,
+    val remarks: String = "",
+    val recordedAtEpochMillis: Long = 0L,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    fun toDomain(): HealthRecord = HealthRecord(
+        id = id,
+        memberId = memberId.ifBlank { FamilyMember.SELF_ID },
+        type = HealthRecordType.fromRaw(type).name,
+        dateKey = dateKey,
+        hour = hour.toInt().coerceIn(0, 23),
+        minute = minute.toInt().coerceIn(0, 59),
+        systolicMax = systolicMax?.toInt(),
+        diastolicMin = diastolicMin?.toInt(),
+        sugarCategory = sugarCategory?.takeIf { it.isNotBlank() }?.let { SugarCategory.fromRaw(it).name } ?: "",
+        sugarReading = sugarReading,
+        remarks = remarks,
+        recordedAtEpochMillis = recordedAtEpochMillis
     )
 }
 

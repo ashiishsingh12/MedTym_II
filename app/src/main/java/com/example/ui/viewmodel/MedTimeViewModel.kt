@@ -8,6 +8,9 @@ import com.example.model.DayAdherenceSummary
 import com.example.model.DoseLog
 import com.example.model.DoseStatus
 import com.example.model.FamilyMember
+import com.example.model.HealthRecord
+import com.example.model.HealthRecordInput
+import com.example.model.HealthRecordType
 import com.example.model.Medicine
 import com.example.model.MedicineInput
 import com.example.model.RecurrenceRule
@@ -48,6 +51,7 @@ data class TimetableDashboardState(
     val memberNamesById: Map<String, String>,
     val medicines: List<Medicine>,
     val doseLogs: List<DoseLog>,
+    val healthRecords: List<HealthRecord> = emptyList(),
     val todayDoses: List<ScheduledDoseItem>,
     val selectedFilter: TodayDoseFilter,
     val showTillNowOnly: Boolean,
@@ -149,6 +153,27 @@ class MedTimeViewModel(
                 initialValue = UiState.Loading
             )
 
+    private val healthRecordsFlow: StateFlow<UiState<List<HealthRecord>>> =
+        repository.observeHealthRecords(currentUserId)
+            .map<List<HealthRecord>, UiState<List<HealthRecord>>> { records ->
+                UiState.Success(
+                    records.sortedWith(
+                        compareByDescending<HealthRecord> { it.recordedAtEpochMillis }
+                            .thenByDescending { it.dateKey }
+                            .thenByDescending { it.hour }
+                            .thenByDescending { it.minute }
+                    )
+                )
+            }
+            .catch { error ->
+                emit(UiState.Error(unwrapFirestoreFailure(error, "Failed to load health records")))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
     private val selectionFlow = combine(
         _selectedFilter,
         _selectedMemberId,
@@ -157,24 +182,35 @@ class MedTimeViewModel(
         Triple(filter, memberId, tillNowOnly)
     }
 
+    private val recordsAndSelectionFlow = combine(
+        healthRecordsFlow,
+        selectionFlow
+    ) { recordsState, selection ->
+        recordsState to selection
+    }
+
     val dashboardState: StateFlow<UiState<TimetableDashboardState>> = combine(
         userProfileFlow,
         familyMembersFlow,
         medicinesFlow,
         doseLogsFlow,
-        selectionFlow
-    ) { profileState, membersState, medsState, logsState, (filter, activeMemberId, tillNowOnly) ->
+        recordsAndSelectionFlow
+    ) { profileState, membersState, medsState, logsState, (recordsState, selection) ->
+        val (filter, activeMemberId, tillNowOnly) = selection
         when {
             medsState is UiState.Error -> UiState.Error(medsState.message)
             logsState is UiState.Error -> UiState.Error(logsState.message)
+            recordsState is UiState.Error -> UiState.Error(recordsState.message)
             profileState is UiState.Error -> UiState.Error(profileState.message)
             membersState is UiState.Error -> UiState.Error(membersState.message)
             medsState is UiState.Success &&
                 logsState is UiState.Success &&
+                recordsState is UiState.Success &&
                 profileState is UiState.Success &&
                 membersState is UiState.Success -> {
                 val allMeds = medsState.data
                 val allLogs = logsState.data
+                val allRecords = recordsState.data
                 val profile = profileState.data
                 val members = membersState.data
                 val memberNamesById = members.associate { it.id to it.name }
@@ -204,6 +240,11 @@ class MedTimeViewModel(
                     allLogs
                 } else {
                     allLogs.filter { it.memberId == effectiveMemberId || it.medicineId in filteredMedIds }
+                }
+                val filteredHealthRecords = if (effectiveMemberId == FamilyMember.ALL_ID) {
+                    allRecords
+                } else {
+                    allRecords.filter { it.memberId == effectiveMemberId }
                 }
 
                 val todayKey = todayDateKey()
@@ -266,6 +307,7 @@ class MedTimeViewModel(
                         memberNamesById = memberNamesById,
                         medicines = filteredMeds,
                         doseLogs = filteredLogs,
+                        healthRecords = filteredHealthRecords,
                         todayDoses = allTodayDoses,
                         selectedFilter = filter,
                         showTillNowOnly = tillNowOnly,
@@ -454,6 +496,39 @@ class MedTimeViewModel(
                 _events.tryEmit("Removed ${medicine.name} from timetable")
             }.onFailure { err ->
                 _events.tryEmit(err.localizedMessage ?: "Failed to delete medicine.")
+            }
+        }
+    }
+
+    fun saveHealthRecord(
+        recordId: String?,
+        input: HealthRecordInput,
+        onSaved: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveHealthRecord(currentUserId, recordId, input)
+            _isSaving.value = false
+            result.onSuccess {
+                val label = if (input.type == HealthRecordType.BP) "BP record" else "Sugar record"
+                _events.tryEmit(
+                    if (recordId.isNullOrBlank()) "Saved $label" else "Updated $label"
+                )
+                onSaved()
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Failed to save record.")
+            }
+        }
+    }
+
+    fun deleteHealthRecord(record: HealthRecord) {
+        viewModelScope.launch {
+            val result = repository.deleteHealthRecord(currentUserId, record.id)
+            result.onSuccess {
+                val label = if (record.typeEnum() == HealthRecordType.BP) "BP record" else "Sugar record"
+                _events.tryEmit("Deleted $label")
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Failed to delete record.")
             }
         }
     }

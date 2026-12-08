@@ -5,6 +5,9 @@ import com.example.R
 import com.example.model.DoseLog
 import com.example.model.DoseStatus
 import com.example.model.FamilyMember
+import com.example.model.HealthRecord
+import com.example.model.HealthRecordInput
+import com.example.model.HealthRecordType
 import com.example.model.Medicine
 import com.example.model.MedicineInput
 import com.example.model.RecurrenceEndType
@@ -14,6 +17,7 @@ import com.example.model.TimeSlot
 import com.example.model.UserProfile
 import com.example.model.buildDoseLogId
 import com.example.model.computeEffectiveEndDateKey
+import com.example.model.computeRecordedAtEpochMillis
 import com.example.model.formatTime12h
 import com.example.model.normalizePhoneDigits
 import com.example.model.toDaysCsv
@@ -70,6 +74,9 @@ class MedicationRepository(
 
     private fun doseLogsCol(uid: String) =
         userDoc(uid).collection("doseLogs")
+
+    private fun healthRecordsCol(uid: String) =
+        userDoc(uid).collection("healthRecords")
 
     suspend fun ensureUserInitialized(
         userId: String,
@@ -235,6 +242,32 @@ class MedicationRepository(
         )
     }
 
+    fun observeHealthRecords(userId: String): Flow<List<HealthRecord>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank." }
+        val path = "users/$userId/healthRecords"
+        emitAll(
+            healthRecordsCol(userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        HealthRecordDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).map { it.toDomain() }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     suspend fun addFamilyMember(
         userId: String,
         name: String,
@@ -366,9 +399,11 @@ class MedicationRepository(
 
             val logsToDelete = doseLogsCol(uid).whereEqualTo("memberId", memberId).get().await().documents
             val medsToDelete = medicinesCol(uid).whereEqualTo("memberId", memberId).get().await().documents
+            val recordsToDelete = healthRecordsCol(uid).whereEqualTo("memberId", memberId).get().await().documents
             val refsToDelete = buildList {
                 logsToDelete.forEach { add(it.reference) }
                 medsToDelete.forEach { add(it.reference) }
+                recordsToDelete.forEach { add(it.reference) }
                 add(familyMembersCol(uid).document(memberId))
             }
             docPath = familyMembersCol(uid).document(memberId).path
@@ -842,6 +877,116 @@ class MedicationRepository(
             val uid = requireMatchingUserId(userId)
             val logId = buildDoseLogId(dateKey, slot, medicineId)
             val docRef = doseLogsCol(uid).document(logId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveHealthRecord(
+        userId: String,
+        recordId: String?,
+        input: HealthRecordInput
+    ): Result<String> {
+        var docPath = "users/$userId/healthRecords"
+        return try {
+            val uid = requireMatchingUserId(userId)
+            val cleanDateKey = input.dateKey.trim()
+            require(Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(cleanDateKey)) {
+                "Please select a valid date."
+            }
+            require(input.hour in 0..23 && input.minute in 0..59) {
+                "Please select a valid time."
+            }
+            val resolvedMemberId = input.memberId.trim().ifBlank { FamilyMember.SELF_ID }
+            val cleanRemarks = input.remarks.trim().take(200)
+            val recordedEpoch = computeRecordedAtEpochMillis(
+                dateKey = cleanDateKey,
+                hour = input.hour,
+                minute = input.minute
+            ).coerceAtLeast(0L)
+
+            val isCreate = recordId.isNullOrBlank()
+            val docRef = if (isCreate) {
+                healthRecordsCol(uid).document()
+            } else {
+                healthRecordsCol(uid).document(recordId!!)
+            }
+            docPath = docRef.path
+
+            val fields = mutableMapOf<String, Any>(
+                "memberId" to resolvedMemberId,
+                "dateKey" to cleanDateKey,
+                "hour" to input.hour.toLong(),
+                "minute" to input.minute.toLong(),
+                "remarks" to cleanRemarks,
+                "recordedAtEpochMillis" to recordedEpoch,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            when (input.type) {
+                HealthRecordType.BP -> {
+                    val maxBp = input.systolicMax
+                    val minBp = input.diastolicMin
+                    require(maxBp != null && maxBp in 30..350) {
+                        "Enter Max (Systolic) BP between 30 and 350 mmHg."
+                    }
+                    require(minBp != null && minBp in 20..250) {
+                        "Enter Min (Diastolic) BP between 20 and 250 mmHg."
+                    }
+                    require(maxBp > minBp) {
+                        "Max (Systolic) BP must be higher than Min (Diastolic) BP."
+                    }
+                    fields["systolicMax"] = maxBp.toLong()
+                    fields["diastolicMin"] = minBp.toLong()
+                }
+                HealthRecordType.SUGAR -> {
+                    val cat = input.sugarCategory
+                    val reading = input.sugarReading
+                    require(cat != null) { "Please select a sugar meal category." }
+                    require(reading != null && reading in 10.0..1000.0) {
+                        "Enter a valid sugar reading between 10 and 1000 mg/dL."
+                    }
+                    fields["sugarCategory"] = cat.name
+                    fields["sugarReading"] = reading
+                }
+            }
+
+            if (isCreate) {
+                fields["userId"] = uid
+                fields["type"] = input.type.name
+                fields["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(fields).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (recordId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
+                docPath
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHealthRecord(
+        userId: String,
+        recordId: String
+    ): Result<Unit> {
+        var docPath = "users/$userId/healthRecords/$recordId"
+        return try {
+            val uid = requireMatchingUserId(userId)
+            require(recordId.isNotBlank()) { "Record ID cannot be blank." }
+            val docRef = healthRecordsCol(uid).document(recordId)
             docPath = docRef.path
             docRef.delete().await()
             Result.success(Unit)

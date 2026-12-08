@@ -25,10 +25,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -230,33 +229,10 @@ fun MedicineEditorSheet(
     if (showMedicineScanner) {
         MedicineScannerDialog(
             onDismiss = { showMedicineScanner = false },
-            onMedicineScanned = { bestName, formStr, powerStr, dosageStr ->
-                name = bestName.take(80)
-                if (powerStr.isNotBlank()) power = powerStr.take(40)
-                val inferredForm = MedicineForm.fromRawOrNull(formStr)
-                val resolvedTypeLabel = if (inferredForm != null) {
-                    form = inferredForm
-                    isCustomForm = false
-                    customFormText = ""
-                    inferredForm.displayName
-                } else if (formStr.isNotBlank()) {
-                    isCustomForm = true
-                    customFormText = formStr.take(40)
-                    customFormText
-                } else {
-                    activeTypeLabel
-                }
-                if (dosageStr.isNotBlank()) {
-                    val cleanDosage = dosageStr.take(40)
-                    val presets = MedicineForm.dosagePresetsForType(resolvedTypeLabel)
-                    val matchedPreset = presets.firstOrNull { it.equals(cleanDosage, ignoreCase = true) }
-                    if (matchedPreset != null) {
-                        dosage = matchedPreset
-                        isCustomDosage = false
-                    } else {
-                        dosage = cleanDosage
-                        isCustomDosage = true
-                    }
+            onMedicineScanned = { scannedName, scannedPower ->
+                name = scannedName.take(80)
+                if (scannedPower.isNotBlank()) {
+                    power = scannedPower.take(40)
                 }
                 validationError = null
                 showMedicineScanner = false
@@ -613,7 +589,7 @@ fun MedicineEditorSheet(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 2. SECOND: Medicine Name with Google Lens + Gemini strip scanner on the right side
+                // 2. SECOND: Medicine Name with OCR strip scanner on the right side
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -635,27 +611,20 @@ fun MedicineEditorSheet(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.CenterFocusStrong,
-                                    contentDescription = "Scan strip with Google Lens & Gemini",
+                                    imageVector = Icons.Filled.DocumentScanner,
+                                    contentDescription = "Scan medicine strip with OCR reader",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Lens",
+                                    text = "OCR",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         }
