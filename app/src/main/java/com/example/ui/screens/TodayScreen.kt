@@ -31,6 +31,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
@@ -53,6 +56,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -86,6 +91,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.health.StepsConnectionState
+import com.example.data.health.StepsDashboardSnapshot
 import com.example.model.FamilyMember
 import com.example.model.Medicine
 import com.example.model.ScheduledDoseItem
@@ -115,10 +122,15 @@ import java.util.Locale
 @Composable
 fun TodayScreen(
     state: TimetableDashboardState,
+    stepsState: StepsDashboardSnapshot,
     hasNotificationPermission: Boolean,
     canScheduleExactAlarms: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
+    onConnectHealthConnect: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
+    onRefreshSteps: () -> Unit,
+    onOpenStepsHistory: () -> Unit,
     onSelectFilter: (TodayDoseFilter) -> Unit,
     onToggleTillNowOnly: (Boolean) -> Unit,
     onToggleDoseTaken: (ScheduledDoseItem) -> Unit,
@@ -237,6 +249,16 @@ fun TodayScreen(
                 takenPowerSummary = todayTakenPower,
                 scheduledPowerSummary = todayScheduledPower,
                 onOpenHistory = onOpenHistory
+            )
+        }
+
+        item {
+            DailyStepsDashboardCard(
+                stepsState = stepsState,
+                onConnect = onConnectHealthConnect,
+                onInstallProvider = onInstallHealthConnect,
+                onRefresh = onRefreshSteps,
+                onOpenHistory = onOpenStepsHistory
             )
         }
 
@@ -1561,6 +1583,265 @@ private fun TodaysNextDoseEmptyCard(
                                 maxLines = 1
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyStepsDashboardCard(
+    stepsState: StepsDashboardSnapshot,
+    onConnect: () -> Unit,
+    onInstallProvider: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenHistory: () -> Unit
+) {
+    val dark = isSystemInDarkTheme()
+    val goalReached = stepsState.connectionState == StepsConnectionState.CONNECTED &&
+        stepsState.todaySteps >= stepsState.dailyGoal
+    val stepsAccent = if (goalReached) {
+        if (dark) SuccessGreenDark else SuccessGreen
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val formattedSteps = remember(stepsState.todaySteps) {
+        java.text.NumberFormat.getIntegerInstance().format(stepsState.todaySteps)
+    }
+    val formattedGoal = remember(stepsState.dailyGoal) {
+        java.text.NumberFormat.getIntegerInstance().format(stepsState.dailyGoal)
+    }
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(
+                onClickLabel = "Open Steps History",
+                onClick = onOpenHistory
+            )
+            .testTag("dashboard_steps_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = stepsAccent.copy(alpha = 0.14f),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                                contentDescription = "Daily steps",
+                                tint = stepsAccent,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Today's Steps",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "Health Connect",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        val subStatus = when (stepsState.connectionState) {
+                            StepsConnectionState.CONNECTED -> "Goal: $formattedGoal steps • Tap for Daily / Weekly / Monthly"
+                            StepsConnectionState.PERMISSION_REQUIRED -> "Connect Google Health Connect to sync daily steps"
+                            StepsConnectionState.PROVIDER_UPDATE_REQUIRED -> "Install or update Health Connect app to sync steps"
+                            StepsConnectionState.SDK_UNAVAILABLE -> "Health Connect requires Android 9+ with Health Connect installed"
+                            StepsConnectionState.LOADING -> "Syncing with Google Health Connect..."
+                        }
+                        Text(
+                            text = subStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (stepsState.connectionState == StepsConnectionState.CONNECTED) {
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("dashboard_steps_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh steps",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Open Steps History",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            when (stepsState.connectionState) {
+                StepsConnectionState.CONNECTED -> {
+                    val animatedStepsProgress by animateFloatAsState(
+                        targetValue = stepsState.progressFraction,
+                        animationSpec = spring(),
+                        label = "dashboardStepsProgress"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = formattedSteps,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("dashboard_steps_count")
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "steps",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = stepsAccent.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "${stepsState.progressPercent}% of goal",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = stepsAccent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { animatedStepsProgress },
+                        color = stepsAccent,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+
+                StepsConnectionState.PERMISSION_REQUIRED -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = onConnect,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("connect_health_connect_button")
+                        ) {
+                            Text(
+                                text = "Connect Health Connect",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenHistory,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("open_steps_history_button")
+                        ) {
+                            Text("History")
+                        }
+                    }
+                }
+
+                StepsConnectionState.PROVIDER_UPDATE_REQUIRED -> {
+                    Button(
+                        onClick = onInstallProvider,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("install_health_connect_button")
+                    ) {
+                        Text("Install / Update Health Connect")
+                    }
+                }
+
+                StepsConnectionState.LOADING -> {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                    )
+                }
+
+                StepsConnectionState.SDK_UNAVAILABLE -> {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Tap to view Steps History screen",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
                     }
                 }
             }

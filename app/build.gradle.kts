@@ -101,6 +101,9 @@ dependencies {
   implementation(libs.androidx.camera.view)
   implementation(libs.mlkit.text.recognition)
 
+  // Google Health Connect
+  implementation(libs.androidx.health.connect)
+
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

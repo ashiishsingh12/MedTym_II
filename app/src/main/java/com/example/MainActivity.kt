@@ -93,6 +93,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -129,6 +130,9 @@ import com.example.data.MedicationRepository
 import com.example.data.auth.REQUIRE_EMAIL_VERIFICATION
 import com.example.data.auth.authStateFlow
 import com.example.data.auth.signOutWithCleanup
+import com.example.data.health.HealthConnectStepsManager
+import com.example.data.health.StepsConnectionState
+import com.example.data.health.StepsDashboardSnapshot
 import com.example.model.FamilyMember
 import com.example.model.Medicine
 import com.example.model.TimeSlot
@@ -144,6 +148,7 @@ import com.example.ui.screens.MedicinesScreen
 import com.example.ui.screens.MedtymSplashScreen
 import com.example.ui.screens.RecordsScreen
 import com.example.ui.screens.SettingsDialog
+import com.example.ui.screens.StepsHistoryScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.VerifyEmailScreen
 import com.example.ui.theme.MedTimeTheme
@@ -164,6 +169,7 @@ const val ROUTE_RECORDS = "records"
 const val ROUTE_HISTORY = "history"
 const val ROUTE_HISTORY_DAILY_BASE = "history_daily"
 const val ROUTE_HISTORY_DAILY = "$ROUTE_HISTORY_DAILY_BASE/{dateKey}"
+const val ROUTE_STEPS_HISTORY = "steps_history"
 
 private data class NavDestinationItem(
     val route: String,
@@ -476,6 +482,12 @@ fun MedTimeMainApp(
     var canScheduleExactAlarms by remember {
         mutableStateOf(MedicationReminderScheduler.canScheduleExactAlarms(context))
     }
+    var stepsSnapshot by remember { mutableStateOf(StepsDashboardSnapshot()) }
+    var stepsRefreshNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(stepsRefreshNonce) {
+        stepsSnapshot = HealthConnectStepsManager.loadDashboardSnapshot(context)
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
@@ -483,10 +495,52 @@ fun MedTimeMainApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = MedicationNotificationHelper.hasNotificationPermission(context)
                 canScheduleExactAlarms = MedicationReminderScheduler.canScheduleExactAlarms(context)
+                stepsRefreshNonce += 1
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val installHealthConnect: () -> Unit = {
+        if (!HealthConnectStepsManager.openHealthConnectPlayStore(context)) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Open Google Play Store to install or update Health Connect.")
+            }
+        }
+    }
+
+    val healthConnectPermissionLauncher = rememberLauncherForActivityResult(
+        contract = HealthConnectStepsManager.createPermissionContract()
+    ) { granted ->
+        stepsRefreshNonce += 1
+        scope.launch {
+            if (granted.containsAll(HealthConnectStepsManager.READ_STEPS_PERMISSIONS)) {
+                snackbarHostState.showSnackbar("Connected to Google Health Connect!")
+            } else {
+                snackbarHostState.showSnackbar("Grant Steps permission in Health Connect to sync daily steps.")
+            }
+        }
+    }
+
+    val requestHealthConnectPermission: () -> Unit = {
+        when (HealthConnectStepsManager.checkSdkState(context)) {
+            StepsConnectionState.PROVIDER_UPDATE_REQUIRED -> installHealthConnect()
+            StepsConnectionState.SDK_UNAVAILABLE -> {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Health Connect is unavailable on this Android version/device.")
+                }
+            }
+            else -> {
+                try {
+                    healthConnectPermissionLauncher.launch(HealthConnectStepsManager.READ_STEPS_PERMISSIONS)
+                } catch (e: Exception) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Could not open Health Connect permission prompt.")
+                    }
+                }
+            }
+        }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1151,10 +1205,19 @@ fun MedTimeMainApp(
                                     composable(ROUTE_TODAY) {
                                         TodayScreen(
                                             state = data,
+                                            stepsState = stepsSnapshot,
                                             hasNotificationPermission = hasNotificationPermission,
                                             canScheduleExactAlarms = canScheduleExactAlarms,
                                             onRequestNotificationPermission = requestNotificationPermission,
                                             onRequestExactAlarmPermission = requestExactAlarmPermission,
+                                            onConnectHealthConnect = requestHealthConnectPermission,
+                                            onInstallHealthConnect = installHealthConnect,
+                                            onRefreshSteps = { stepsRefreshNonce += 1 },
+                                            onOpenStepsHistory = {
+                                                navController.navigate(ROUTE_STEPS_HISTORY) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
                                             onSelectFilter = viewModel::setDoseFilter,
                                             onToggleTillNowOnly = viewModel::setShowTillNowOnly,
                                             onToggleDoseTaken = viewModel::toggleDoseTaken,
@@ -1164,6 +1227,27 @@ fun MedTimeMainApp(
                                                 showEditorSheet = true
                                             },
                                             onOpenHistory = { navigateToTab(ROUTE_HISTORY) }
+                                        )
+                                    }
+                                    composable(ROUTE_STEPS_HISTORY) {
+                                        StepsHistoryScreen(
+                                            stepsState = stepsSnapshot,
+                                            refreshNonce = stepsRefreshNonce,
+                                            onBack = { navController.popBackStack() },
+                                            onConnectHealthConnect = requestHealthConnectPermission,
+                                            onInstallHealthConnect = installHealthConnect,
+                                            onOpenHealthConnectSettings = {
+                                                if (!HealthConnectStepsManager.openHealthConnectSettings(context)) {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar("Open Android Settings -> Health Connect to manage access.")
+                                                    }
+                                                }
+                                            },
+                                            onUpdateDailyGoal = { newGoal ->
+                                                HealthConnectStepsManager.saveDailyGoal(context, newGoal)
+                                                stepsRefreshNonce += 1
+                                            },
+                                            onRefreshDashboard = { stepsRefreshNonce += 1 }
                                         )
                                     }
                                     composable(ROUTE_TIMETABLE) {
