@@ -13,6 +13,14 @@ data class MedicineScanResult(
     val candidates: List<String>
 )
 
+data class ParsedMedicineDetails(
+    val name: String,
+    val form: String,
+    val power: String,
+    val dosage: String,
+    val candidates: List<String>
+)
+
 object MedicinePacketTextParser {
 
     private val noiseKeywords = listOf(
@@ -35,6 +43,11 @@ object MedicinePacketTextParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val exactPowerRegex = Regex(
+        """\b\d+(?:\.\d+)?\s*(?:mg|mcg|gm|g|ml|%|IU)(?:/\d+(?:\.\d+)?\s*(?:ml|gm|g))?\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val pureDateOrCodeRegex = Regex(
         """^[\d\s/\-.:,#]+$|^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*[-/]?\s*\d{2,4}$""",
         RegexOption.IGNORE_CASE
@@ -52,6 +65,70 @@ object MedicinePacketTextParser {
             }
         }
         return extractMedicineNameCandidates(rawLines)
+    }
+
+    fun parseRawText(rawText: String): ParsedMedicineDetails {
+        val lines = rawText.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { line ->
+                OcrLineCandidate(
+                    text = line,
+                    heightPx = 24,
+                    widthPx = (line.length * 12).coerceAtLeast(80)
+                )
+            }
+
+        val scanResult = extractMedicineNameCandidates(lines)
+        val power = extractPower(rawText)
+        val form = inferForm(rawText)
+        val dosage = defaultDosageForForm(form)
+
+        val cleanName = (scanResult.bestName ?: lines.firstOrNull()?.text.orEmpty())
+            .replace(exactPowerRegex, "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+
+        return ParsedMedicineDetails(
+            name = cleanName,
+            form = form,
+            power = power,
+            dosage = dosage,
+            candidates = scanResult.candidates
+        )
+    }
+
+    fun extractPower(text: String): String {
+        val match = exactPowerRegex.find(text)
+        return match?.value?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
+    }
+
+    fun inferForm(text: String): String {
+        val lower = text.lowercase()
+        return when {
+            "capsule" in lower || "cap " in lower -> "Capsule"
+            "syrup" in lower || "suspension" in lower -> "Syrup"
+            "injection" in lower || "inj." in lower || "inj " in lower -> "Injection"
+            "drops" in lower || "drop " in lower -> "Drops"
+            "inhaler" in lower || "rotacap" in lower -> "Inhaler"
+            "cream" in lower -> "Cream"
+            "gel" in lower -> "Gel"
+            "spray" in lower -> "Spray"
+            "sachet" in lower -> "Sachet"
+            "powder" in lower -> "Powder"
+            else -> "Tablet"
+        }
+    }
+
+    fun defaultDosageForForm(form: String): String {
+        return when (form) {
+            "Capsule" -> "1 capsule"
+            "Syrup" -> "5 ml"
+            "Drops" -> "2 drops"
+            "Inhaler" -> "2 puffs"
+            "Sachet" -> "1 sachet"
+            else -> "1 tablet"
+        }
     }
 
     fun extractMedicineNameCandidates(lines: List<OcrLineCandidate>): MedicineScanResult {
@@ -89,7 +166,6 @@ object MedicinePacketTextParser {
                 score -= 14.0
             }
 
-            // Mildly penalize generic-form-only labels so brand names rank first when both are present
             if (lower == "tablets" || lower == "capsules" || lower == "syrup" ||
                 lower.endsWith(" tablets ip") || lower.endsWith(" capsules ip")
             ) {
@@ -133,7 +209,6 @@ object MedicinePacketTextParser {
         val lower = text.lowercase()
         if (noiseKeywords.any { lower.contains(it) }) return false
 
-        // Reject lines dominated by digits/punctuation (barcodes, batch IDs, prices)
         val digitCount = text.count { it.isDigit() }
         if (digitCount > letterCount * 2 && !dosageOrStrengthRegex.containsMatchIn(text)) {
             return false
