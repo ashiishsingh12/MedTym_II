@@ -1,16 +1,13 @@
 package com.example.ui.scanner
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
+import kotlinx.coroutines.tasks.await
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -22,86 +19,126 @@ data class GeminiMedicineData(
 )
 
 object GeminiPacketScanner {
-    private const val TAG = "GeminiPacketScanner"
-    private const val MAX_IMAGE_DIMENSION = 1280
+    private const val TAG = "LocalPacketScanner"
+    private const val MAX_IMAGE_DIMENSION = 1600
 
-    private val packetSchema = Schema.obj(
-        properties = mapOf(
-            "name" to Schema.string(
-                description = "Primary medicine brand or generic name printed on the strip or packet, e.g. Dolo, Augmentin, Metformin, Crocin, Electral"
-            ),
-            "form" to Schema.string(
-                description = "Medicine type/form from: Tablet, Capsule, Syrup, Injection, Drops, Inhaler, Powder, Cream, Gel, Spray, Sachet"
-            ),
-            "power" to Schema.string(
-                description = "Strength or net power printed on the medicine, e.g. 500 mg, 650 mg, 10 gm, 21.8 gm, 100 mg/5ml, 2.5 ml, 1%, 200 mcg"
-            ),
-            "dosage" to Schema.string(
-                description = "Typical single-intake dosage unit matching the form, e.g. 1 tablet, 1 capsule, 5 ml, 1 sachet, 2 puffs, 2 drops"
-            )
-        ),
-        optionalProperties = listOf("form", "power", "dosage")
-    )
-
-    private val model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = packetSchema
-            }
-        )
+    private val recognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
     suspend fun analyzePacket(bitmap: Bitmap): Result<GeminiMedicineData> {
         return try {
             val scaledBitmap = scaleBitmapIfNeeded(bitmap)
-            val response = withTimeout(60_000L) {
-                model.generateContent(
-                    content {
-                        text(
-                            """
-                            You are a medical packaging & medicine strip Lens analyzer.
-                            Carefully read the medicine strip, blister pack, box, bottle, tube, or sachet in this image.
-                            Extract:
-                            1. name: The medicine name without redundant dosage numbers if separate, or clean brand/generic name (e.g. "Dolo", "Pan-D", "Metformin", "Electral").
-                            2. form: Best matching medicine type such as Tablet, Capsule, Syrup, Powder, Drops, Injection, Inhaler, Cream, Spray, or Sachet.
-                            3. power: Exact strength/weight printed on the strip/packet (e.g. "650 mg", "500 mg", "10 gm", "100 mg/5ml", "200 mcg", "1%"). Keep unit clear (mg, gm, mcg, ml, %, IU/ml).
-                            4. dosage: Typical single dose unit matching the form (e.g. "1 tablet", "1 capsule", "1 sachet", "5 ml", "2 drops").
-                            If a field is unreadable, return an empty string for that optional field.
-                            """.trimIndent()
-                        )
-                        image(scaledBitmap)
-                    }
+            val image = InputImage.fromBitmap(scaledBitmap, 0)
+            val visionText = recognizer.process(image).await()
+            val rawText = visionText.text.trim()
+
+            if (rawText.isBlank()) {
+                return Result.failure(
+                    IllegalStateException("Strip par text clear nahi dikha. Achhi roshni mein photo lein.")
                 )
             }
-            val jsonText = response.text?.trim()
-            if (jsonText.isNullOrBlank()) {
-                return Result.failure(IllegalStateException("Gemini AI returned an empty response. Try a clearer photo."))
+
+            // Agar MedicinePacketTextParser already available hai to uska use karein,
+            // warna fallback local extraction karein.
+            val parsed = runCatching {
+                parseWithPacketParser(rawText)
+            }.getOrElse {
+                extractBasicMedicineFields(rawText)
             }
-            val json = JSONObject(jsonText)
-            val parsedName = json.optString("name", "").trim()
-            if (parsedName.isBlank()) {
-                return Result.failure(IllegalStateException("Could not read medicine name from the strip. Hold steady and ensure good lighting."))
-            }
-            Result.success(
-                GeminiMedicineData(
-                    name = parsedName,
-                    form = json.optString("form", "Tablet").trim().ifBlank { "Tablet" },
-                    power = json.optString("power", "").trim(),
-                    dosage = json.optString("dosage", "").trim()
+
+            if (parsed.name.isBlank()) {
+                return Result.failure(
+                    IllegalStateException("Medicine ka naam nahi padh paaye. Strip ke naam wale hisse par focus karein.")
                 )
-            )
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Gemini strip scan timed out", e)
-            Result.failure(IllegalStateException("Scan timed out after 60 seconds. Check your internet connection and retry."))
+            }
+
+            Result.success(parsed)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Gemini strip scan failed", e)
+            Log.e(TAG, "Local OCR scan failed", e)
             Result.failure(
-                IllegalStateException(e.localizedMessage ?: "Gemini Lens scan failed. Please try again.")
+                IllegalStateException(e.localizedMessage ?: "Local OCR scan fail ho gaya. Dobara try karein.")
             )
+        }
+    }
+
+    private fun parseWithPacketParser(rawText: String): GeminiMedicineData {
+        // MedicinePacketTextParser.parse(rawText) agar aapke package mein hai to yahan call hoga
+        val result = MedicinePacketTextParser.parse(rawText)
+        return GeminiMedicineData(
+            name = result.name.trim(),
+            form = result.form.trim().ifBlank { inferForm(rawText) },
+            power = result.power.trim().ifBlank { extractPower(rawText) },
+            dosage = result.dosage.trim().ifBlank { defaultDosageForForm(inferForm(rawText)) }
+        )
+    }
+
+    private fun extractBasicMedicineFields(rawText: String): GeminiMedicineData {
+        val lines = rawText.lines()
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+
+        val power = extractPower(rawText)
+        val form = inferForm(rawText)
+
+        // Pehli meaningful line jo sirf numbers/unit na ho use medicine name maan lete hain
+        val candidateName = lines.firstOrNull { line ->
+            val hasLetter = line.any { it.isLetter() }
+            val isPureStrength = line.matches(
+                Regex("""^\d+(\.\d+)?\s*(mg|gm|g|mcg|ml|%|iu)(/\d*(\.\d+)?\s*(ml|g|gm))?$""", RegexOption.IGNORE_CASE)
+            )
+            hasLetter && !isPureStrength
+        }.orEmpty()
+
+        val cleanName = candidateName
+            .replace(Regex("""\b\d+(\.\d+)?\s*(mg|gm|g|mcg|ml|%|iu)(/\d*(\.\d+)?\s*(ml|g|gm))?\b""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+            .ifBlank { lines.firstOrNull().orEmpty() }
+
+        return GeminiMedicineData(
+            name = cleanName,
+            form = form,
+            power = power,
+            dosage = defaultDosageForForm(form)
+        )
+    }
+
+    private fun extractPower(text: String): String {
+        val match = Regex(
+            """\b\d+(?:\.\d+)?\s*(?:mg|gm|g|mcg|ml|%|IU)(?:/\d+(?:\.\d+)?\s*(?:ml|g|gm))?\b""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
+        return match?.value?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
+    }
+
+    private fun inferForm(text: String): String {
+        val lower = text.lowercase()
+        return when {
+            "capsule" in lower || "cap " in lower -> "Capsule"
+            "syrup" in lower || "suspension" in lower -> "Syrup"
+            "injection" in lower || "inj." in lower || "inj " in lower -> "Injection"
+            "drops" in lower || "drop " in lower -> "Drops"
+            "inhaler" in lower || "rotacap" in lower -> "Inhaler"
+            "cream" in lower -> "Cream"
+            "gel" in lower -> "Gel"
+            "spray" in lower -> "Spray"
+            "sachet" in lower -> "Sachet"
+            "powder" in lower -> "Powder"
+            else -> "Tablet"
+        }
+    }
+
+    private fun defaultDosageForForm(form: String): String {
+        return when (form) {
+            "Capsule" -> "1 capsule"
+            "Syrup" -> "5 ml"
+            "Drops" -> "2 drops"
+            "Inhaler" -> "2 puffs"
+            "Sachet" -> "1 sachet"
+            else -> "1 tablet"
         }
     }
 
