@@ -1,6 +1,5 @@
 package com.example.ui.scanner
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.google.mlkit.vision.common.InputImage
@@ -39,21 +38,38 @@ object GeminiPacketScanner {
                 )
             }
 
-            // Agar MedicinePacketTextParser already available hai to uska use karein,
-            // warna fallback local extraction karein.
-            val parsed = runCatching {
-                parseWithPacketParser(rawText)
-            }.getOrElse {
-                extractBasicMedicineFields(rawText)
-            }
+            // Aapke MedicinePacketTextParser.parse(visionText) se bestName nikalte hain
+            val scanResult = MedicinePacketTextParser.parse(visionText)
+            val power = extractPower(rawText)
+            val form = inferForm(rawText)
+            val dosage = defaultDosageForForm(form)
 
-            if (parsed.name.isBlank()) {
+            val rawName = scanResult.bestName
+                ?: scanResult.candidates.firstOrNull()
+                ?: extractFallbackName(rawText)
+
+            val cleanName = rawName
+                .replace(
+                    Regex("""\b\d+(?:\.\d+)?\s*(?:mg|gm|g|mcg|ml|%|IU)(?:/\d+(?:\.\d+)?\s*(?:ml|gm|g))?\b""", RegexOption.IGNORE_CASE),
+                    ""
+                )
+                .replace(Regex("""\s{2,}"""), " ")
+                .trim()
+
+            if (cleanName.isBlank()) {
                 return Result.failure(
                     IllegalStateException("Medicine ka naam nahi padh paaye. Strip ke naam wale hisse par focus karein.")
                 )
             }
 
-            Result.success(parsed)
+            Result.success(
+                GeminiMedicineData(
+                    name = cleanName,
+                    form = form,
+                    power = power,
+                    dosage = dosage
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -64,51 +80,18 @@ object GeminiPacketScanner {
         }
     }
 
-    private fun parseWithPacketParser(rawText: String): GeminiMedicineData {
-        // MedicinePacketTextParser.parse(rawText) agar aapke package mein hai to yahan call hoga
-        val result = MedicinePacketTextParser.parse(rawText)
-        return GeminiMedicineData(
-            name = result.name.trim(),
-            form = result.form.trim().ifBlank { inferForm(rawText) },
-            power = result.power.trim().ifBlank { extractPower(rawText) },
-            dosage = result.dosage.trim().ifBlank { defaultDosageForForm(inferForm(rawText)) }
-        )
-    }
-
-    private fun extractBasicMedicineFields(rawText: String): GeminiMedicineData {
-        val lines = rawText.lines()
+    private fun extractFallbackName(rawText: String): String {
+        return rawText.lines()
             .map { it.trim() }
-            .filter { it.length >= 2 }
-
-        val power = extractPower(rawText)
-        val form = inferForm(rawText)
-
-        // Pehli meaningful line jo sirf numbers/unit na ho use medicine name maan lete hain
-        val candidateName = lines.firstOrNull { line ->
-            val hasLetter = line.any { it.isLetter() }
-            val isPureStrength = line.matches(
-                Regex("""^\d+(\.\d+)?\s*(mg|gm|g|mcg|ml|%|iu)(/\d*(\.\d+)?\s*(ml|g|gm))?$""", RegexOption.IGNORE_CASE)
-            )
-            hasLetter && !isPureStrength
-        }.orEmpty()
-
-        val cleanName = candidateName
-            .replace(Regex("""\b\d+(\.\d+)?\s*(mg|gm|g|mcg|ml|%|iu)(/\d*(\.\d+)?\s*(ml|g|gm))?\b""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s{2,}"""), " ")
-            .trim()
-            .ifBlank { lines.firstOrNull().orEmpty() }
-
-        return GeminiMedicineData(
-            name = cleanName,
-            form = form,
-            power = power,
-            dosage = defaultDosageForForm(form)
-        )
+            .firstOrNull { line ->
+                line.length >= 2 && line.any { it.isLetter() }
+            }
+            .orEmpty()
     }
 
     private fun extractPower(text: String): String {
         val match = Regex(
-            """\b\d+(?:\.\d+)?\s*(?:mg|gm|g|mcg|ml|%|IU)(?:/\d+(?:\.\d+)?\s*(?:ml|g|gm))?\b""",
+            """\b\d+(?:\.\d+)?\s*(?:mg|gm|g|mcg|ml|%|IU)(?:/\d+(?:\.\d+)?\s*(?:ml|gm|g))?\b""",
             RegexOption.IGNORE_CASE
         ).find(text)
         return match?.value?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
