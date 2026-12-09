@@ -505,40 +505,48 @@ fun MedicineScannerDialog(
                                 if (isProcessingManualScan) return@Button
                                 isProcessingManualScan = true
                                 statusMessage = "Reading medicine name & power..."
-                                cameraController.takePicture(
-                                    mainExecutor,
-                                    object : ImageCapture.OnImageCapturedCallback() {
-                                        override fun onCaptureSuccess(image: ImageProxy) {
-                                            scope.launch(Dispatchers.IO) {
-                                                val bitmap = imageProxyToBitmap(image)
-                                                image.close()
-                                                if (bitmap == null) {
+                                try {
+                                    cameraController.takePicture(
+                                        mainExecutor,
+                                        object : ImageCapture.OnImageCapturedCallback() {
+                                            override fun onCaptureSuccess(image: ImageProxy) {
+                                                scope.launch(Dispatchers.IO) {
+                                                    val bitmap = try {
+                                                        imageProxyToBitmap(image)
+                                                    } finally {
+                                                        runCatching { image.close() }
+                                                    }
+                                                    if (bitmap == null) {
+                                                        withContext(Dispatchers.Main) {
+                                                            isProcessingManualScan = false
+                                                            statusMessage = "Failed to capture image. Please retry."
+                                                        }
+                                                        return@launch
+                                                    }
+
+                                                    val result = OcrPacketScanner.recognizeFromBitmap(bitmap)
                                                     withContext(Dispatchers.Main) {
                                                         isProcessingManualScan = false
-                                                        statusMessage = "Failed to capture image. Please retry."
-                                                    }
-                                                    return@launch
-                                                }
-
-                                                val result = OcrPacketScanner.recognizeFromBitmap(bitmap)
-                                                withContext(Dispatchers.Main) {
-                                                    isProcessingManualScan = false
-                                                    result.onSuccess { data ->
-                                                        deliverScanResult(data)
-                                                    }.onFailure { err ->
-                                                        statusMessage = err.localizedMessage
-                                                            ?: "Could not read text clearly. Hold closer and retry."
+                                                        result.onSuccess { data ->
+                                                            deliverScanResult(data)
+                                                        }.onFailure { err ->
+                                                            statusMessage = err.localizedMessage
+                                                                ?: "Could not read text clearly. Hold closer and retry."
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
 
-                                        override fun onError(exception: ImageCaptureException) {
-                                            isProcessingManualScan = false
-                                            statusMessage = "Camera capture failed. Try picking a photo from Gallery."
+                                            override fun onError(exception: ImageCaptureException) {
+                                                isProcessingManualScan = false
+                                                statusMessage = "Camera capture failed. Try picking a photo from Gallery."
+                                            }
                                         }
-                                    }
-                                )
+                                    )
+                                } catch (_: Throwable) {
+                                    isProcessingManualScan = false
+                                    statusMessage = "Camera is not ready yet. Please retry or pick from Gallery."
+                                }
                             },
                             enabled = !isProcessingManualScan,
                             shape = RoundedCornerShape(16.dp),
@@ -696,17 +704,21 @@ fun MedicineScannerDialog(
 }
 
 private fun imageProxyToBitmap(image: ImageProxy): Bitmap? {
-    val planeProxy = image.planes[0]
-    val buffer: ByteBuffer = planeProxy.buffer
-    val bytes = ByteArray(buffer.remaining())
-    buffer.get(bytes)
-    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    return try {
+        val planeProxy = image.planes.firstOrNull() ?: return null
+        val buffer: ByteBuffer = planeProxy.buffer
+        val bytes = ByteArray(buffer.remaining())
+        buffer.get(bytes)
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
 
-    val rotation = image.imageInfo.rotationDegrees
-    if (rotation == 0) return bitmap
+        val rotation = image.imageInfo.rotationDegrees
+        if (rotation == 0) return bitmap
 
-    val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 @Composable

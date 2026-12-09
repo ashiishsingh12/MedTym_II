@@ -29,7 +29,7 @@ data class ActiveMedicineAlarm(
         get() = "${dateKey}_${slot.name}_${medicineId}_${hour}_${minute}"
 
     val notificationId: Int
-        get() = ("alarm_${medicineId}_${slot.name}".hashCode() and 0x7FFFFFFF)
+        get() = ("alarm_${medicineId}_${slot.name}".hashCode() and 0x7FFFFFFF).coerceAtLeast(1001)
 }
 
 object AlarmStateBus {
@@ -39,7 +39,16 @@ object AlarmStateBus {
     private val triggeredKeys: MutableSet<String> =
         Collections.synchronizedSet(HashSet())
 
-    fun shouldTriggerScheduled(alarm: ActiveMedicineAlarm): Boolean {
+    fun canTriggerScheduled(alarm: ActiveMedicineAlarm): Boolean {
+        if (alarm.isTestPreview || alarm.isSnooze) return true
+        val current = _activeAlarm.value
+        if (current != null && current.dedupeKey == alarm.dedupeKey) {
+            return false
+        }
+        return !triggeredKeys.contains(alarm.dedupeKey)
+    }
+
+    fun claimScheduledTrigger(alarm: ActiveMedicineAlarm): Boolean {
         if (alarm.isTestPreview || alarm.isSnooze) return true
         val current = _activeAlarm.value
         if (current != null && current.dedupeKey == alarm.dedupeKey) {
@@ -61,5 +70,10 @@ object AlarmStateBus {
         if (instanceId == null || current.instanceId == instanceId) {
             _activeAlarm.value = null
         }
+    }
+
+    fun clearTriggeredForTesting() {
+        triggeredKeys.clear()
+        _activeAlarm.value = null
     }
 }

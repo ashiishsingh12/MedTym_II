@@ -90,13 +90,13 @@ private fun HealthConnectRationaleScreen(onClose: () -> Unit) {
                         modifier = Modifier.size(32.dp)
                     )
                     Text(
-                        text = "Why Medtym Reads Your Steps",
+                        text = "Why Medtym Reads Activity Data",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        text = "Medtym connects with Google Health Connect (Read Steps only) to show your real daily step count on the Today Dashboard and organize your activity in Daily, Weekly, and Monthly views.",
+                        text = "Medtym connects with Google Health Connect (read-only access for Steps, Distance, Active Calories, and Exercise) to show your real daily activity on the Today Dashboard and organize step trends in Daily, Weekly, and Monthly views.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -124,7 +124,7 @@ private fun HealthConnectRationaleScreen(onClose: () -> Unit) {
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "• Read-only access: Medtym only reads step counts and never modifies or deletes your Health Connect data.",
+                        text = "• Read-only access: Medtym only reads steps, distance, active calories, and exercise minutes, and never modifies or deletes your Health Connect data.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

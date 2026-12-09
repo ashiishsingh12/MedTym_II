@@ -98,6 +98,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -168,9 +169,11 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 const val ROUTE_TODAY = "today"
@@ -482,61 +485,71 @@ fun MedTimeMainApp(
         onDashboardReadyChanged(dashboardState !is UiState.Loading)
     }
 
-    // Foreground in-app exact minute watcher so Google-style alarm rings immediately inside the app
-    LaunchedEffect(dashboardState) {
-        val data = (dashboardState as? UiState.Success)?.data ?: return@LaunchedEffect
-        while (true) {
-            val nowCal = Calendar.getInstance()
-            val nowHour = nowCal.get(Calendar.HOUR_OF_DAY)
-            val nowMinute = nowCal.get(Calendar.MINUTE)
-            val todayKey = todayDateKey(nowCal)
-            val loggedKeys = data.doseLogs
-                .filter { it.dateKey == todayKey }
-                .mapTo(HashSet()) { "${it.slot}_${it.medicineId}" }
+    val latestDashboardData by rememberUpdatedState((dashboardState as? UiState.Success)?.data)
+    val hasDashboardSuccess = latestDashboardData != null
 
-            // Check active member's todayDoses first, then all cached family medicines
-            val matchingDose = data.todayDoses.firstOrNull { dose ->
-                !dose.isTaken &&
-                    !dose.isSkipped &&
-                    dose.hour == nowHour &&
-                    dose.minute == nowMinute &&
-                    "${dose.slot.name}_${dose.medicine.id}" !in loggedKeys
-            }
-            if (matchingDose != null) {
-                AlarmPlaybackService.startAlarm(
-                    context = context,
-                    medicineId = matchingDose.medicine.id,
-                    memberName = matchingDose.memberName,
-                    medicineName = matchingDose.medicine.name,
-                    power = matchingDose.medicine.power,
-                    dosage = matchingDose.medicine.dosage,
-                    formLabel = matchingDose.medicine.formDisplayName(),
-                    mealRelation = matchingDose.medicine.mealRelationFor(matchingDose.slot),
-                    slot = matchingDose.slot,
-                    hour = matchingDose.hour,
-                    minute = matchingDose.minute
-                )
-            } else {
-                val cachedMatch = AlarmScheduleCache.getEntries(context).firstOrNull { entry ->
-                    entry.hour == nowHour &&
-                        entry.minute == nowMinute &&
-                        isScheduledOnRecurrence(todayKey, entry.recurrenceRule()) &&
-                        "${entry.slot.name}_${entry.medicineId}" !in loggedKeys
+    // Foreground in-app exact minute watcher so Google-style alarm rings immediately inside the app
+    LaunchedEffect(hasDashboardSuccess) {
+        if (!hasDashboardSuccess) return@LaunchedEffect
+        while (true) {
+            val data = latestDashboardData
+            if (data != null) {
+                val nowCal = Calendar.getInstance()
+                val nowHour = nowCal.get(Calendar.HOUR_OF_DAY)
+                val nowMinute = nowCal.get(Calendar.MINUTE)
+                val todayKey = todayDateKey(nowCal)
+                val loggedKeys = data.doseLogs
+                    .filter { it.dateKey == todayKey }
+                    .mapTo(HashSet()) { "${it.slot}_${it.medicineId}" }
+
+                // Check active member's todayDoses first, then all cached family medicines
+                val matchingDose = data.todayDoses.firstOrNull { dose ->
+                    !dose.isTaken &&
+                        !dose.isSkipped &&
+                        dose.hour == nowHour &&
+                        dose.minute == nowMinute &&
+                        "${dose.slot.name}_${dose.medicine.id}" !in loggedKeys
                 }
-                if (cachedMatch != null) {
+                if (matchingDose != null) {
                     AlarmPlaybackService.startAlarm(
                         context = context,
-                        medicineId = cachedMatch.medicineId,
-                        memberName = cachedMatch.memberName,
-                        medicineName = cachedMatch.medicineName,
-                        power = cachedMatch.power,
-                        dosage = cachedMatch.dosage,
-                        formLabel = cachedMatch.formLabel,
-                        mealRelation = cachedMatch.mealRelation,
-                        slot = cachedMatch.slot,
-                        hour = cachedMatch.hour,
-                        minute = cachedMatch.minute
+                        medicineId = matchingDose.medicine.id,
+                        memberName = matchingDose.memberName,
+                        medicineName = matchingDose.medicine.name,
+                        power = matchingDose.medicine.power,
+                        dosage = matchingDose.medicine.dosage,
+                        formLabel = matchingDose.medicine.formDisplayName(),
+                        mealRelation = matchingDose.medicine.mealRelationFor(matchingDose.slot),
+                        slot = matchingDose.slot,
+                        hour = matchingDose.hour,
+                        minute = matchingDose.minute
                     )
+                } else {
+                    val cachedMatch = withContext(Dispatchers.IO) {
+                        runCatching {
+                            AlarmScheduleCache.getEntries(context).firstOrNull { entry ->
+                                entry.hour == nowHour &&
+                                    entry.minute == nowMinute &&
+                                    isScheduledOnRecurrence(todayKey, entry.recurrenceRule()) &&
+                                    "${entry.slot.name}_${entry.medicineId}" !in loggedKeys
+                            }
+                        }.getOrNull()
+                    }
+                    if (cachedMatch != null) {
+                        AlarmPlaybackService.startAlarm(
+                            context = context,
+                            medicineId = cachedMatch.medicineId,
+                            memberName = cachedMatch.memberName,
+                            medicineName = cachedMatch.medicineName,
+                            power = cachedMatch.power,
+                            dosage = cachedMatch.dosage,
+                            formLabel = cachedMatch.formLabel,
+                            mealRelation = cachedMatch.mealRelation,
+                            slot = cachedMatch.slot,
+                            hour = cachedMatch.hour,
+                            minute = cachedMatch.minute
+                        )
+                    }
                 }
             }
             delay(3_000L)
@@ -630,9 +643,24 @@ fun MedTimeMainApp(
 
     val requestNotificationPermission: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         } else {
             hasNotificationPermission = true
+        }
+    }
+
+    var promptedNotifOnce by rememberSaveable(currentUser.uid) { mutableStateOf(false) }
+    LaunchedEffect(hasDashboardSuccess, hasNotificationPermission) {
+        if (
+            hasDashboardSuccess &&
+            !hasNotificationPermission &&
+            !promptedNotifOnce &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            promptedNotifOnce = true
+            requestNotificationPermission()
         }
     }
 

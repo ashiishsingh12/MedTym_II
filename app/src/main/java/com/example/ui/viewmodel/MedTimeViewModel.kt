@@ -78,6 +78,9 @@ class MedTimeViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    @Volatile
+    private var lastSyncedAlarmsSignature: String? = null
+
     init {
         viewModelScope.launch {
             val initResult = repository.ensureUserInitialized(
@@ -189,6 +192,36 @@ class MedTimeViewModel(
         recordsState to selection
     }
 
+    private fun buildAlarmSyncSignature(
+        meds: List<Medicine>,
+        memberNamesById: Map<String, String>
+    ): String = buildString {
+        memberNamesById.entries.sortedBy { it.key }.forEach { (id, name) ->
+            append(id).append('=').append(name).append(';')
+        }
+        append('|')
+        meds.forEach { m ->
+            append(m.id).append(':')
+                .append(m.name).append(':')
+                .append(m.power).append(':')
+                .append(m.dosage).append(':')
+                .append(m.form).append(':')
+                .append(m.memberId).append(':')
+                .append(m.active).append(':')
+                .append(m.morningEnabled).append('@').append(m.morningHour).append(':').append(m.morningMinute).append(':')
+                .append(m.afternoonEnabled).append('@').append(m.afternoonHour).append(':').append(m.afternoonMinute).append(':')
+                .append(m.eveningEnabled).append('@').append(m.eveningHour).append(':').append(m.eveningMinute).append(':')
+                .append(m.nightEnabled).append('@').append(m.nightHour).append(':').append(m.nightMinute).append(':')
+                .append(m.morningMealRelation).append(',').append(m.afternoonMealRelation).append(',')
+                .append(m.eveningMealRelation).append(',').append(m.nightMealRelation).append(':')
+                .append(m.recurrenceFrequency).append(',').append(m.recurrenceInterval).append(',')
+                .append(m.recurrenceDays).append(',').append(m.recurrenceEndType).append(',')
+                .append(m.recurrenceCount).append(',')
+                .append(m.startDateKey).append(',').append(m.endDateKey)
+                .append('|')
+        }
+    }
+
     val dashboardState: StateFlow<UiState<TimetableDashboardState>> = combine(
         userProfileFlow,
         familyMembersFlow,
@@ -215,7 +248,15 @@ class MedTimeViewModel(
                 val members = membersState.data
                 val memberNamesById = members.associate { it.id to it.name }
 
-                onAlarmsSync(allMeds, memberNamesById)
+                val syncSignature = buildAlarmSyncSignature(allMeds, memberNamesById)
+                if (syncSignature != lastSyncedAlarmsSignature) {
+                    lastSyncedAlarmsSignature = syncSignature
+                    runCatching {
+                        onAlarmsSync(allMeds, memberNamesById)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed to sync medication alarms", err)
+                    }
+                }
 
                 val selectedMember = if (activeMemberId == FamilyMember.ALL_ID) {
                     null

@@ -21,6 +21,7 @@ import com.example.model.formatTime12h
 
 object MedicationNotificationHelper {
     const val CHANNEL_ID = "medication_reminders"
+    const val CHANNEL_ALARM_FALLBACK = "medication_alarms_fallback_v1"
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -47,6 +48,35 @@ object MedicationNotificationHelper {
         }
     }
 
+    fun ensureAlarmFallbackChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (manager.getNotificationChannel(CHANNEL_ALARM_FALLBACK) == null) {
+                val alarmSound = AlarmRingtoneManager.getSelectedPlaybackUri(context)
+                    ?: AlarmRingtoneManager.getSystemDefaultUri(context)
+                val audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val channel = NotificationChannel(
+                    CHANNEL_ALARM_FALLBACK,
+                    context.getString(R.string.alarm_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.alarm_channel_description)
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 650L, 450L, 650L, 900L)
+                    setBypassDnd(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    if (alarmSound != null) {
+                        setSound(alarmSound, audioAttributes)
+                    }
+                }
+                manager.createNotificationChannel(channel)
+            }
+        }
+    }
+
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
@@ -56,6 +86,99 @@ object MedicationNotificationHelper {
         } else {
             true
         }
+    }
+
+    fun showAlarmFallbackNotification(context: Context, alarm: ActiveMedicineAlarm): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensureAlarmFallbackChannel(context)
+
+        val timeLabel = formatTime12h(alarm.hour, alarm.minute)
+        val fullScreenIntent = Intent(context, MedicineAlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_NO_USER_ACTION or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            AlarmPlaybackService.putAlarmExtras(this, alarm)
+        }
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            context,
+            alarm.notificationId,
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val takePending = buildActionBroadcastPendingIntent(
+            context = context,
+            alarm = alarm,
+            action = ReminderActionReceiver.ACTION_MARK_TAKEN,
+            requestCodeOffset = 101
+        )
+        val snoozePending = buildActionBroadcastPendingIntent(
+            context = context,
+            alarm = alarm,
+            action = ReminderActionReceiver.ACTION_SNOOZE,
+            requestCodeOffset = 202
+        )
+        val dismissPending = buildActionBroadcastPendingIntent(
+            context = context,
+            alarm = alarm,
+            action = ReminderActionReceiver.ACTION_DISMISS,
+            requestCodeOffset = 303
+        )
+
+        val whoLabel = if (alarm.memberName.equals("Self", ignoreCase = true)) {
+            ""
+        } else {
+            " (${alarm.memberName})"
+        }
+        val subtitle = listOfNotNull(
+            alarm.power.takeIf { it.isNotBlank() },
+            alarm.dosage.takeIf { it.isNotBlank() },
+            alarm.mealRelation.shortTag
+        ).joinToString(" • ")
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALARM_FALLBACK)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("${alarm.medicineName}$whoLabel • $timeLabel Alarm")
+            .setContentText(subtitle)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(fullScreenPendingIntent)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .addAction(android.R.drawable.ic_menu_save, "Mark Taken", takePending)
+            .addAction(android.R.drawable.ic_popup_reminder, "Snooze 10m", snoozePending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Dismiss", dismissPending)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(alarm.notificationId, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun buildActionBroadcastPendingIntent(
+        context: Context,
+        alarm: ActiveMedicineAlarm,
+        action: String,
+        requestCodeOffset: Int
+    ): PendingIntent {
+        val intent = Intent(context, ReminderActionReceiver::class.java).apply {
+            this.action = action
+            AlarmPlaybackService.putAlarmExtras(this, alarm)
+            putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, alarm.notificationId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            alarm.notificationId + requestCodeOffset,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     fun showReminderNotification(
@@ -151,7 +274,13 @@ object MedicationNotificationHelper {
                 snoozePendingIntent
             )
 
-        NotificationManagerCompat.from(context).notify(notificationId, builder.build())
-        return true
+        return try {
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
     }
 }

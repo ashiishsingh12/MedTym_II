@@ -10,10 +10,10 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
@@ -100,7 +100,7 @@ object HealthConnectStepsManager {
 
     private val PERM_READ_STEPS = HealthPermission.getReadPermission(StepsRecord::class)
     private val PERM_READ_DISTANCE = HealthPermission.getReadPermission(DistanceRecord::class)
-    private val PERM_READ_CALORIES = HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
+    private val PERM_READ_ACTIVE_CALORIES = HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)
     private val PERM_READ_EXERCISE = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
 
     val READ_STEPS_PERMISSIONS: Set<String> = setOf(PERM_READ_STEPS)
@@ -108,7 +108,7 @@ object HealthConnectStepsManager {
     val READ_FITNESS_PERMISSIONS: Set<String> = setOf(
         PERM_READ_STEPS,
         PERM_READ_DISTANCE,
-        PERM_READ_CALORIES,
+        PERM_READ_ACTIVE_CALORIES,
         PERM_READ_EXERCISE
     )
 
@@ -132,10 +132,15 @@ object HealthConnectStepsManager {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return StepsConnectionState.SDK_UNAVAILABLE
         }
-        return when (HealthConnectClient.getSdkStatus(context, PROVIDER_PACKAGE_NAME)) {
-            HealthConnectClient.SDK_AVAILABLE -> StepsConnectionState.PERMISSION_REQUIRED
-            HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> StepsConnectionState.PROVIDER_UPDATE_REQUIRED
-            else -> StepsConnectionState.SDK_UNAVAILABLE
+        return try {
+            when (HealthConnectClient.getSdkStatus(context, PROVIDER_PACKAGE_NAME)) {
+                HealthConnectClient.SDK_AVAILABLE -> StepsConnectionState.PERMISSION_REQUIRED
+                HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> StepsConnectionState.PROVIDER_UPDATE_REQUIRED
+                else -> StepsConnectionState.SDK_UNAVAILABLE
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Health Connect SDK check failed", t)
+            StepsConnectionState.SDK_UNAVAILABLE
         }
     }
 
@@ -219,7 +224,7 @@ object HealthConnectStepsManager {
             val metricsToRead = LinkedHashSet<AggregateMetric<*>>().apply {
                 add(StepsRecord.COUNT_TOTAL)
                 if (PERM_READ_DISTANCE in granted) add(DistanceRecord.DISTANCE_TOTAL)
-                if (PERM_READ_CALORIES in granted) add(TotalCaloriesBurnedRecord.ENERGY_TOTAL)
+                if (PERM_READ_ACTIVE_CALORIES in granted) add(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)
                 if (PERM_READ_EXERCISE in granted) add(ExerciseSessionRecord.EXERCISE_DURATION_TOTAL)
             }
 
@@ -235,8 +240,8 @@ object HealthConnectStepsManager {
             } else {
                 0.0
             }
-            val caloriesKcal = if (PERM_READ_CALORIES in granted) {
-                (response[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories ?: 0.0)
+            val caloriesKcal = if (PERM_READ_ACTIVE_CALORIES in granted) {
+                (response[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0)
                     .roundToLong()
                     .coerceAtLeast(0L)
             } else {

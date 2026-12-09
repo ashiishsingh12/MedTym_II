@@ -12,6 +12,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.MealRelation
 import com.example.model.TimeSlot
@@ -22,14 +25,18 @@ import java.util.UUID
 
 class MedicineAlarmActivity : ComponentActivity() {
 
+    private var intentAlarmState by mutableStateOf<ActiveMedicineAlarm?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-            val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-            keyguardManager?.requestDismissKeyguard(this, null)
+            runCatching {
+                val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                keyguardManager?.requestDismissKeyguard(this, null)
+            }
         } else {
             @Suppress("DEPRECATION")
             window.addFlags(
@@ -46,14 +53,20 @@ class MedicineAlarmActivity : ComponentActivity() {
             finish()
             return
         }
+        intentAlarmState = initialAlarm
 
         setContent {
             MedTimeTheme {
                 val activeAlarm by AlarmStateBus.activeAlarm.collectAsStateWithLifecycle()
-                val shownAlarm = activeAlarm ?: initialAlarm
+                val shownAlarm = activeAlarm ?: intentAlarmState ?: initialAlarm
+                var sawNonNullActive by remember(shownAlarm.instanceId) {
+                    mutableStateOf(activeAlarm != null)
+                }
 
                 LaunchedEffect(activeAlarm) {
-                    if (activeAlarm == null) {
+                    if (activeAlarm != null) {
+                        sawNonNullActive = true
+                    } else if (sawNonNullActive) {
                         finish()
                     }
                 }
@@ -85,6 +98,14 @@ class MedicineAlarmActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractAlarmFromIntent(intent)?.let { updated ->
+            intentAlarmState = updated
         }
     }
 

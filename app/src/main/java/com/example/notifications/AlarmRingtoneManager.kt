@@ -346,6 +346,7 @@ class AlarmRingtonePreviewPlayer {
             return
         }
 
+        var createdPlayer: MediaPlayer? = null
         try {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
@@ -353,7 +354,13 @@ class AlarmRingtonePreviewPlayer {
                 .build()
             val player = MediaPlayer().apply {
                 setAudioAttributes(attrs)
-                setDataSource(context.applicationContext, uri)
+                if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                    java.io.FileInputStream(File(uri.path!!)).use { fis ->
+                        setDataSource(fis.fd)
+                    }
+                } else {
+                    setDataSource(context.applicationContext, uri)
+                }
                 setOnCompletionListener {
                     stop()
                     onEndedOrFailed()
@@ -366,8 +373,10 @@ class AlarmRingtonePreviewPlayer {
                 prepare()
                 start()
             }
+            createdPlayer = player
             mediaPlayer = player
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
+            runCatching { createdPlayer?.release() }
             try {
                 val ringtone = RingtoneManager.getRingtone(context.applicationContext, uri)
                 if (ringtone != null) {
@@ -380,7 +389,7 @@ class AlarmRingtonePreviewPlayer {
                 } else {
                     onEndedOrFailed()
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 onEndedOrFailed()
             }
         }

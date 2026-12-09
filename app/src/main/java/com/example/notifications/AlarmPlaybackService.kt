@@ -13,6 +13,8 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -36,12 +38,15 @@ import com.example.model.TimeSlot
 import com.example.model.formatTime12h
 import com.example.model.todayDateKey
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileInputStream
 import java.util.UUID
 
 class AlarmPlaybackService : Service() {
@@ -54,6 +59,18 @@ class AlarmPlaybackService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var fallbackRingtone: Ringtone? = null
+    private var toneGenerator: ToneGenerator? = null
+    private var toneLoopActive: Boolean = false
+    private val toneLoopRunnable = object : Runnable {
+        override fun run() {
+            if (!toneLoopActive) return
+            runCatching {
+                toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP2, 420)
+            }
+            autoSilenceHandler.postDelayed(this, 1400L)
+        }
+    }
+
     private var vibrator: Vibrator? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -62,12 +79,18 @@ class AlarmPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+
         when (intent?.action) {
             ACTION_STOP_MARK_TAKEN -> {
                 val alarm = extractAlarmFromIntent(intent) ?: currentAlarm
                 stopPlaybackAndFinish(clearState = true)
                 if (alarm != null && !alarm.isTestPreview) {
-                    persistTakenStatus(alarm)
+                    persistTakenStatus(applicationContext, alarm)
                 }
                 return START_NOT_STICKY
             }
@@ -102,11 +125,27 @@ class AlarmPlaybackService : Service() {
 
             else -> {
                 val alarm = extractAlarmFromIntent(intent) ?: run {
+                    // Always satisfy startForeground contract before stopping if started as FGS
+                    ensureAlarmChannel(this)
+                    val minimalNotification = NotificationCompat.Builder(this, CHANNEL_ALARM_RINGING)
+                        .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                        .setContentTitle(getString(R.string.app_name))
+                        .setContentText("Checking medicine reminders")
+                        .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .build()
+                    runCatching {
+                        ServiceCompat.startForeground(this, FALLBACK_SERVICE_NOTIFICATION_ID, minimalNotification, fgsType)
+                    }
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                if (!AlarmStateBus.shouldTriggerScheduled(alarm)) {
-                    if (currentAlarm == null) stopSelf()
+
+                // If the exact same scheduled alarm is already ringing right now, re-affirm foreground and keep ringing
+                val existing = currentAlarm
+                if (existing != null && existing.dedupeKey == alarm.dedupeKey && !alarm.isTestPreview && !alarm.isSnooze) {
+                    ensureAlarmChannel(this)
+                    ServiceCompat.startForeground(this, existing.notificationId, buildAlarmNotification(existing), fgsType)
                     return START_NOT_STICKY
                 }
 
@@ -122,17 +161,12 @@ class AlarmPlaybackService : Service() {
 
                 ensureAlarmChannel(this)
                 val notification = buildAlarmNotification(alarm)
-                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                } else {
-                    0
-                }
                 ServiceCompat.startForeground(this, alarm.notificationId, notification, fgsType)
 
                 startAlarmAudioAndVibration()
                 autoSilenceHandler.removeCallbacks(autoSilenceRunnable)
                 autoSilenceHandler.postDelayed(autoSilenceRunnable, AUTO_SILENCE_MS)
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
     }
@@ -148,7 +182,7 @@ class AlarmPlaybackService : Service() {
         autoSilenceHandler.removeCallbacks(autoSilenceRunnable)
         stopAudioAndVibrationOnly()
         currentAlarm?.let { alarm ->
-            NotificationManagerCompat.from(this).cancel(alarm.notificationId)
+            runCatching { NotificationManagerCompat.from(this).cancel(alarm.notificationId) }
             if (clearState) {
                 AlarmStateBus.clearActiveAlarmIfMatches(alarm.instanceId)
             }
@@ -168,22 +202,30 @@ class AlarmPlaybackService : Service() {
         val alarmUri = AlarmRingtoneManager.getSelectedPlaybackUri(applicationContext)
         val systemDefaultUri = AlarmRingtoneManager.getSystemDefaultUri(applicationContext)
 
-        fun playUri(uri: android.net.Uri): Boolean {
+        fun playUri(uri: Uri): Boolean {
+            var player: MediaPlayer? = null
             return try {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
-                val player = MediaPlayer().apply {
+                player = MediaPlayer().apply {
                     setAudioAttributes(attrs)
-                    setDataSource(applicationContext, uri)
+                    if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                        FileInputStream(File(uri.path!!)).use { fis ->
+                            setDataSource(fis.fd)
+                        }
+                    } else {
+                        setDataSource(applicationContext, uri)
+                    }
                     isLooping = true
                     prepare()
                     start()
                 }
                 mediaPlayer = player
                 true
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                runCatching { player?.release() }
                 Log.w(TAG, "MediaPlayer alarm playback failed for $uri, trying Ringtone fallback", e)
                 try {
                     val ringtone = RingtoneManager.getRingtone(applicationContext, uri)
@@ -201,16 +243,22 @@ class AlarmPlaybackService : Service() {
                     } else {
                         false
                     }
-                } catch (inner: Exception) {
+                } catch (inner: Throwable) {
                     Log.w(TAG, "Ringtone fallback failed for $uri", inner)
                     false
                 }
             }
         }
 
-        val played = alarmUri != null && playUri(alarmUri)
-        if (!played && systemDefaultUri != null && systemDefaultUri != alarmUri) {
+        val playedPrimary = alarmUri != null && playUri(alarmUri)
+        val playedFallback = if (!playedPrimary && systemDefaultUri != null && systemDefaultUri != alarmUri) {
             playUri(systemDefaultUri)
+        } else {
+            false
+        }
+
+        if (!playedPrimary && !playedFallback) {
+            startToneGeneratorFallback()
         }
 
         try {
@@ -245,12 +293,32 @@ class AlarmPlaybackService : Service() {
                     vib.vibrate(pattern, 0)
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.w(TAG, "Vibrator start failed", e)
         }
     }
 
+    private fun startToneGeneratorFallback() {
+        runCatching {
+            val generator = ToneGenerator(AudioManager.STREAM_ALARM, 95)
+            toneGenerator = generator
+            toneLoopActive = true
+            autoSilenceHandler.removeCallbacks(toneLoopRunnable)
+            autoSilenceHandler.post(toneLoopRunnable)
+        }.onFailure { err ->
+            Log.w(TAG, "ToneGenerator alarm fallback failed", err)
+        }
+    }
+
     private fun stopAudioAndVibrationOnly() {
+        toneLoopActive = false
+        autoSilenceHandler.removeCallbacks(toneLoopRunnable)
+        runCatching {
+            toneGenerator?.stopTone()
+            toneGenerator?.release()
+        }
+        toneGenerator = null
+
         try {
             mediaPlayer?.let { player ->
                 if (player.isPlaying) {
@@ -258,19 +326,19 @@ class AlarmPlaybackService : Service() {
                 }
                 player.release()
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         mediaPlayer = null
 
         try {
             fallbackRingtone?.stop()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         fallbackRingtone = null
 
         try {
             vibrator?.cancel()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         vibrator = null
 
@@ -280,31 +348,35 @@ class AlarmPlaybackService : Service() {
     private fun requestAlarmAudioFocus() {
         val mgr = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager) ?: return
         audioManager = mgr
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(false)
-                .build()
-            audioFocusRequest = req
-            mgr.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            mgr.requestAudioFocus(null, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                audioFocusRequest = req
+                mgr.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                mgr.requestAudioFocus(null, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
         }
     }
 
     private fun abandonAlarmAudioFocus() {
         val mgr = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { mgr.abandonAudioFocusRequest(it) }
-            audioFocusRequest = null
-        } else {
-            @Suppress("DEPRECATION")
-            mgr.abandonAudioFocus(null)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { mgr.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                mgr.abandonAudioFocus(null)
+            }
         }
     }
 
@@ -323,35 +395,23 @@ class AlarmPlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val takePending = PendingIntent.getService(
-            this,
-            alarm.notificationId + 1,
-            Intent(this, AlarmPlaybackService::class.java).apply {
-                action = ACTION_STOP_MARK_TAKEN
-                putAlarmExtras(this, alarm)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val takePending = MedicationNotificationHelper.buildActionBroadcastPendingIntent(
+            context = this,
+            alarm = alarm,
+            action = ReminderActionReceiver.ACTION_MARK_TAKEN,
+            requestCodeOffset = 101
         )
-
-        val snoozePending = PendingIntent.getService(
-            this,
-            alarm.notificationId + 2,
-            Intent(this, AlarmPlaybackService::class.java).apply {
-                action = ACTION_STOP_SNOOZE
-                putAlarmExtras(this, alarm)
-                putExtra(EXTRA_SNOOZE_MINUTES, DEFAULT_SNOOZE_MINUTES)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val snoozePending = MedicationNotificationHelper.buildActionBroadcastPendingIntent(
+            context = this,
+            alarm = alarm,
+            action = ReminderActionReceiver.ACTION_SNOOZE,
+            requestCodeOffset = 202
         )
-
-        val dismissPending = PendingIntent.getService(
-            this,
-            alarm.notificationId + 3,
-            Intent(this, AlarmPlaybackService::class.java).apply {
-                action = ACTION_STOP_DISMISS
-                putAlarmExtras(this, alarm)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val dismissPending = MedicationNotificationHelper.buildActionBroadcastPendingIntent(
+            context = this,
+            alarm = alarm,
+            action = ReminderActionReceiver.ACTION_DISMISS,
+            requestCodeOffset = 303
         )
 
         val whoLabel = if (alarm.memberName.equals("Self", ignoreCase = true)) {
@@ -382,42 +442,6 @@ class AlarmPlaybackService : Service() {
             .build()
     }
 
-    private fun persistTakenStatus(alarm: ActiveMedicineAlarm) {
-        serviceScope.launch {
-            try {
-                val uid = Firebase.auth.currentUser
-                    ?.takeIf { !REQUIRE_EMAIL_VERIFICATION || it.isEmailVerified }
-                    ?.uid ?: return@launch
-                val repo = MedicationRepository(applicationContext)
-                val med = Medicine(
-                    id = alarm.medicineId,
-                    name = alarm.medicineName,
-                    power = alarm.power,
-                    dosage = alarm.dosage,
-                    form = alarm.formLabel.ifBlank { "Tablet" },
-                    morningHour = if (alarm.slot == TimeSlot.MORNING) alarm.hour else 8,
-                    morningMinute = if (alarm.slot == TimeSlot.MORNING) alarm.minute else 0,
-                    afternoonHour = if (alarm.slot == TimeSlot.AFTERNOON) alarm.hour else 13,
-                    afternoonMinute = if (alarm.slot == TimeSlot.AFTERNOON) alarm.minute else 30,
-                    eveningHour = if (alarm.slot == TimeSlot.EVENING) alarm.hour else 18,
-                    eveningMinute = if (alarm.slot == TimeSlot.EVENING) alarm.minute else 0,
-                    nightHour = if (alarm.slot == TimeSlot.NIGHT) alarm.hour else 21,
-                    nightMinute = if (alarm.slot == TimeSlot.NIGHT) alarm.minute else 0
-                )
-                repo.markDoseStatus(
-                    userId = uid,
-                    medicine = med,
-                    slot = alarm.slot,
-                    dateKey = alarm.dateKey,
-                    status = DoseStatus.TAKEN,
-                    memberName = alarm.memberName
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to save Mark Taken from alarm", e)
-            }
-        }
-    }
-
     private fun extractAlarmFromIntent(intent: Intent?): ActiveMedicineAlarm? {
         if (intent == null) return null
         val medicineId = intent.getStringExtra(ReminderReceiver.EXTRA_MEDICINE_ID) ?: return null
@@ -442,6 +466,7 @@ class AlarmPlaybackService : Service() {
 
     companion object {
         private const val TAG = "AlarmPlaybackService"
+        private const val FALLBACK_SERVICE_NOTIFICATION_ID = 999
         const val CHANNEL_ALARM_RINGING = "medication_alarms_v2"
         const val ACTION_START_ALARM = "com.example.notifications.ACTION_START_ALARM"
         const val ACTION_STOP_MARK_TAKEN = "com.example.notifications.ACTION_STOP_MARK_TAKEN"
@@ -453,6 +478,8 @@ class AlarmPlaybackService : Service() {
         const val EXTRA_SNOOZE_MINUTES = "extra_alarm_snooze_minutes"
         const val DEFAULT_SNOOZE_MINUTES = 10
         private const val AUTO_SILENCE_MS = 5 * 60_000L
+
+        private val detachedIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun ensureAlarmChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -506,38 +533,100 @@ class AlarmPlaybackService : Service() {
                 isSnooze = isSnooze,
                 isTestPreview = isTestPreview
             )
-            if (!AlarmStateBus.shouldTriggerScheduled(alarm)) return
+            if (!AlarmStateBus.claimScheduledTrigger(alarm)) return
 
             val serviceIntent = Intent(appCtx, AlarmPlaybackService::class.java).apply {
                 action = ACTION_START_ALARM
                 putAlarmExtras(this, alarm)
             }
-            ContextCompat.startForegroundService(appCtx, serviceIntent)
+            try {
+                ContextCompat.startForegroundService(appCtx, serviceIntent)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Foreground service start failed; posting alarm fallback notification", t)
+                AlarmStateBus.setActiveAlarm(alarm)
+                MedicationNotificationHelper.showAlarmFallbackNotification(appCtx, alarm)
+            }
         }
 
         fun stopMarkTaken(context: Context, alarm: ActiveMedicineAlarm) {
-            val intent = Intent(context.applicationContext, AlarmPlaybackService::class.java).apply {
-                action = ACTION_STOP_MARK_TAKEN
-                putAlarmExtras(this, alarm)
+            val appCtx = context.applicationContext
+            runCatching { NotificationManagerCompat.from(appCtx).cancel(alarm.notificationId) }
+            AlarmStateBus.clearActiveAlarmIfMatches(alarm.instanceId)
+            runCatching { appCtx.stopService(Intent(appCtx, AlarmPlaybackService::class.java)) }
+            if (!alarm.isTestPreview) {
+                persistTakenStatus(appCtx, alarm)
             }
-            context.applicationContext.startService(intent)
         }
 
         fun stopSnooze(context: Context, alarm: ActiveMedicineAlarm, delayMinutes: Int = DEFAULT_SNOOZE_MINUTES) {
-            val intent = Intent(context.applicationContext, AlarmPlaybackService::class.java).apply {
-                action = ACTION_STOP_SNOOZE
-                putAlarmExtras(this, alarm)
-                putExtra(EXTRA_SNOOZE_MINUTES, delayMinutes)
-            }
-            context.applicationContext.startService(intent)
+            val appCtx = context.applicationContext
+            runCatching { NotificationManagerCompat.from(appCtx).cancel(alarm.notificationId) }
+            AlarmStateBus.clearActiveAlarmIfMatches(alarm.instanceId)
+            runCatching { appCtx.stopService(Intent(appCtx, AlarmPlaybackService::class.java)) }
+            MedicationReminderScheduler.scheduleSnoozeAlarm(
+                context = appCtx,
+                medicineId = alarm.medicineId,
+                memberName = alarm.memberName,
+                medicineName = alarm.medicineName,
+                power = alarm.power,
+                dosage = alarm.dosage,
+                formLabel = alarm.formLabel,
+                mealRelation = alarm.mealRelation,
+                slot = alarm.slot,
+                hour = alarm.hour,
+                minute = alarm.minute,
+                delayMinutes = delayMinutes
+            )
         }
 
         fun stopDismiss(context: Context, alarm: ActiveMedicineAlarm) {
-            val intent = Intent(context.applicationContext, AlarmPlaybackService::class.java).apply {
-                action = ACTION_STOP_DISMISS
-                putAlarmExtras(this, alarm)
+            val appCtx = context.applicationContext
+            runCatching { NotificationManagerCompat.from(appCtx).cancel(alarm.notificationId) }
+            AlarmStateBus.clearActiveAlarmIfMatches(alarm.instanceId)
+            runCatching { appCtx.stopService(Intent(appCtx, AlarmPlaybackService::class.java)) }
+        }
+
+        private fun persistTakenStatus(appCtx: Context, alarm: ActiveMedicineAlarm) {
+            detachedIoScope.launch {
+                try {
+                    runCatching {
+                        if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                            FirebaseApp.initializeApp(appCtx)
+                        }
+                    }
+                    val uid = runCatching {
+                        Firebase.auth.currentUser
+                            ?.takeIf { !REQUIRE_EMAIL_VERIFICATION || it.isEmailVerified }
+                            ?.uid
+                    }.getOrNull() ?: return@launch
+                    val repo = MedicationRepository(appCtx)
+                    val med = Medicine(
+                        id = alarm.medicineId,
+                        name = alarm.medicineName,
+                        power = alarm.power,
+                        dosage = alarm.dosage,
+                        form = alarm.formLabel.ifBlank { "Tablet" },
+                        morningHour = if (alarm.slot == TimeSlot.MORNING) alarm.hour else 8,
+                        morningMinute = if (alarm.slot == TimeSlot.MORNING) alarm.minute else 0,
+                        afternoonHour = if (alarm.slot == TimeSlot.AFTERNOON) alarm.hour else 13,
+                        afternoonMinute = if (alarm.slot == TimeSlot.AFTERNOON) alarm.minute else 30,
+                        eveningHour = if (alarm.slot == TimeSlot.EVENING) alarm.hour else 18,
+                        eveningMinute = if (alarm.slot == TimeSlot.EVENING) alarm.minute else 0,
+                        nightHour = if (alarm.slot == TimeSlot.NIGHT) alarm.hour else 21,
+                        nightMinute = if (alarm.slot == TimeSlot.NIGHT) alarm.minute else 0
+                    )
+                    repo.markDoseStatus(
+                        userId = uid,
+                        medicine = med,
+                        slot = alarm.slot,
+                        dateKey = alarm.dateKey,
+                        status = DoseStatus.TAKEN,
+                        memberName = alarm.memberName
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to save Mark Taken from alarm", e)
+                }
             }
-            context.applicationContext.startService(intent)
         }
 
         fun putAlarmExtras(intent: Intent, alarm: ActiveMedicineAlarm) {
