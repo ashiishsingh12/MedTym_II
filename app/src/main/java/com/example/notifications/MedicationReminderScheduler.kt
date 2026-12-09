@@ -78,7 +78,9 @@ object MedicationReminderScheduler {
             medicineId = entry.medicineId,
             memberName = entry.memberName,
             medicineName = entry.medicineName,
+            power = entry.power,
             dosage = entry.dosage,
+            formLabel = entry.formLabel,
             mealRelation = entry.mealRelation,
             slot = entry.slot,
             hour = entry.hour,
@@ -100,7 +102,9 @@ object MedicationReminderScheduler {
         medicineId: String,
         memberName: String = "Self",
         medicineName: String,
+        power: String = "",
         dosage: String,
+        formLabel: String = "",
         mealRelation: MealRelation,
         slot: TimeSlot,
         hour: Int,
@@ -114,7 +118,9 @@ object MedicationReminderScheduler {
             medicineId = medicineId,
             memberName = memberName,
             medicineName = medicineName,
+            power = power,
             dosage = dosage,
+            formLabel = formLabel,
             mealRelation = mealRelation,
             slot = slot,
             hour = hour,
@@ -142,24 +148,22 @@ object MedicationReminderScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val showIntent = Intent(context, com.example.MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val showPendingIntent = PendingIntent.getActivity(
+            context,
+            requestCode + 50000,
+            showIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (alarmManager.canScheduleExactAlarms()) {
-                    alarmManager.setExactAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        triggerAtMillis,
-                        pendingIntent
-                    )
-                } else {
-                    alarmManager.setAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        triggerAtMillis,
-                        pendingIntent
-                    )
-                }
+            if (canScheduleExactAlarms(context)) {
+                val alarmClockInfo = AlarmManager.AlarmClockInfo(triggerAtMillis, showPendingIntent)
+                alarmManager.setAlarmClock(alarmClockInfo, pendingIntent)
             } else {
-                alarmManager.setExactAndAllowWhileIdle(
+                alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     triggerAtMillis,
                     pendingIntent
@@ -194,7 +198,9 @@ object MedicationReminderScheduler {
         medicineId: String,
         memberName: String,
         medicineName: String,
+        power: String,
         dosage: String,
+        formLabel: String,
         mealRelation: MealRelation,
         slot: TimeSlot,
         hour: Int,
@@ -207,7 +213,9 @@ object MedicationReminderScheduler {
             putExtra(ReminderReceiver.EXTRA_MEDICINE_ID, medicineId)
             putExtra(ReminderReceiver.EXTRA_MEMBER_NAME, memberName)
             putExtra(ReminderReceiver.EXTRA_MEDICINE_NAME, medicineName)
+            putExtra(ReminderReceiver.EXTRA_POWER, power)
             putExtra(ReminderReceiver.EXTRA_DOSAGE, dosage)
+            putExtra(ReminderReceiver.EXTRA_FORM_LABEL, formLabel)
             putExtra(ReminderReceiver.EXTRA_MEAL_RELATION, mealRelation.name)
             putExtra(ReminderReceiver.EXTRA_SLOT, slot.name)
             putExtra(ReminderReceiver.EXTRA_HOUR, hour)

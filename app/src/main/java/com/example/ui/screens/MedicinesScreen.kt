@@ -21,14 +21,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventRepeat
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -80,6 +79,7 @@ fun MedicinesScreen(
     onDeleteMedicine: (Medicine) -> Unit,
     onUpdateRecurrence: (Medicine, RecurrenceRule) -> Unit = { _, _ -> },
     onTestNotification: (Medicine) -> Unit,
+    onOpenRingtoneSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var pendingDelete by remember { mutableStateOf<Medicine?>(null) }
@@ -149,16 +149,22 @@ fun MedicinesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Button(
-                    onClick = onAddMedicine,
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onOpenRingtoneSettings,
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("timetable_add_button")
+                        .testTag("timetable_ringtone_button")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add")
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = "Alarm Ringtone",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Tone")
                 }
             }
         }
@@ -181,7 +187,7 @@ fun MedicinesScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Tap Add above to create a morning, afternoon, evening, or night schedule with alert notifications.",
+                            text = "Tap + below to create a morning, afternoon, evening, or night schedule with alert notifications.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

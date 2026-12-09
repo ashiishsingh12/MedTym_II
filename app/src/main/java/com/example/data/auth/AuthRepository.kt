@@ -1,6 +1,7 @@
 package com.example.data.auth
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.example.data.OperationType
 import com.example.data.buildCreateUserProfileMap
@@ -11,10 +12,13 @@ import com.example.model.normalizePhoneDigits
 import com.example.notifications.MedicationReminderScheduler
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthActionCodeException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -30,11 +34,13 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 private const val TAG = "MedTymAuth"
 private const val LEGACY_SYNTHETIC_DOMAIN = "users.medtym.app"
 private val USERNAME_REGEX = Regex("^[a-z0-9_]{3,30}$")
 private val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+const val PIN_LENGTH = 4
 const val REQUIRE_EMAIL_VERIFICATION = false
 
 enum class UsernameAvailability {
@@ -48,7 +54,7 @@ enum class UsernameAvailability {
 
 data class UserRegistrationForm(
     val username: String,
-    val password: String,
+    val pin: String,
     val firstName: String,
     val lastName: String,
     val gender: String,
@@ -71,6 +77,17 @@ fun normalizeUsername(raw: String): String = raw.trim().lowercase()
 
 fun isValidUsernameFormat(raw: String): Boolean =
     USERNAME_REGEX.matches(normalizeUsername(raw))
+
+fun isValidPinFormat(raw: String): Boolean =
+    raw.length == PIN_LENGTH && raw.all { it.isDigit() }
+
+internal fun derivePinAuthSecret(email: String, pin: String): String {
+    val canonicalEmail = email.trim().lowercase()
+    val payload = "medtym.pin.auth.v1|$canonicalEmail|${pin.trim()}"
+    val digest = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
+    val hex = digest.joinToString(separator = "") { byte -> "%02x".format(byte) }
+    return "Mt1!${hex.take(32)}Az"
+}
 
 suspend fun checkUsernameAvailability(
     db: FirebaseFirestore,
@@ -105,8 +122,8 @@ suspend fun registerWithUsername(
             IllegalArgumentException("Username must be 3-30 characters (letters, numbers, or underscore).")
         )
     }
-    if (form.password.length < 6) {
-        return Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
+    if (!isValidPinFormat(form.pin)) {
+        return Result.failure(IllegalArgumentException("PIN must be exactly 4 digits."))
     }
     val firstName = form.firstName.trim().take(40)
     val lastName = form.lastName.trim().take(40)
@@ -158,9 +175,10 @@ suspend fun registerWithUsername(
         )
     }
 
-    // Step 2: Create Firebase Auth account with user's real email & password
+    // Step 2: Create Firebase Auth account with user's email & PIN-derived verifier
+    val derivedAuthSecret = derivePinAuthSecret(email, form.pin)
     val authResult = try {
-        auth.createUserWithEmailAndPassword(email, form.password).await()
+        auth.createUserWithEmailAndPassword(email, derivedAuthSecret).await()
     } catch (e: CancellationException) {
         throw e
     } catch (e: FirebaseAuthUserCollisionException) {
@@ -257,26 +275,21 @@ suspend fun registerWithUsername(
     }
 }
 
-suspend fun loginWithUsernameOrEmail(
+private suspend fun resolveEmailForIdentifier(
     db: FirebaseFirestore,
-    auth: FirebaseAuth = Firebase.auth,
-    rawIdentifier: String,
-    password: String
-): Result<FirebaseUser> {
-    val trimmed = rawIdentifier.trim()
+    rawIdentifier: String
+): Result<String> {
+    val trimmed = rawIdentifier.trim().take(120)
     if (trimmed.isEmpty()) {
         return Result.failure(IllegalArgumentException("Please enter your username or email."))
     }
-    if (password.isBlank()) {
-        return Result.failure(IllegalArgumentException("Please enter your password."))
-    }
-
-    val emailToSignIn: String = if (trimmed.contains("@")) {
+    return if (trimmed.contains("@")) {
         val lowerEmail = trimmed.lowercase()
         if (!EMAIL_REGEX.matches(lowerEmail)) {
-            return Result.failure(IllegalArgumentException("Enter a valid Email ID."))
+            Result.failure(IllegalArgumentException("Enter a valid Email ID."))
+        } else {
+            Result.success(lowerEmail)
         }
-        lowerEmail
     } else {
         val usernameLower = normalizeUsername(trimmed)
         if (!USERNAME_REGEX.matches(usernameLower)) {
@@ -287,26 +300,52 @@ suspend fun loginWithUsernameOrEmail(
         try {
             val snap = db.collection("usernames").document(usernameLower).get().await()
             if (!snap.exists()) {
-                return Result.failure(IllegalStateException("Invalid username or password."))
+                return Result.failure(IllegalStateException("No account found for this username."))
             }
             val storedEmail = snap.getString("email")?.trim()?.lowercase().orEmpty()
-            if (storedEmail.isNotBlank()) {
+            val resolved = if (storedEmail.isNotBlank()) {
                 storedEmail
             } else {
                 "$usernameLower@$LEGACY_SYNTHETIC_DOMAIN"
             }
+            Result.success(resolved)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, "usernames/$usernameLower")
-            return Result.failure(
-                IllegalStateException(mapFirebaseError(e, "Unable to sign in. Please try again."))
+            Result.failure(
+                IllegalStateException(mapFirebaseError(e, "Unable to look up account. Please try again."))
             )
         }
     }
+}
 
+suspend fun loginWithUsernameOrEmail(
+    db: FirebaseFirestore,
+    auth: FirebaseAuth = Firebase.auth,
+    rawIdentifier: String,
+    pin: String
+): Result<FirebaseUser> {
+    if (pin.isBlank()) {
+        return Result.failure(IllegalArgumentException("Please enter your 4-digit PIN."))
+    }
+    if (!isValidPinFormat(pin)) {
+        return Result.failure(IllegalArgumentException("PIN must be exactly 4 digits."))
+    }
+
+    val emailResult = resolveEmailForIdentifier(db, rawIdentifier)
+    val emailToSignIn = emailResult.getOrElse {
+        val mapped = if (it.message?.contains("No account found", ignoreCase = true) == true) {
+            IllegalStateException("Invalid username or PIN.")
+        } else {
+            it
+        }
+        return Result.failure(mapped)
+    }
+
+    val derivedAuthSecret = derivePinAuthSecret(emailToSignIn, pin)
     return try {
-        val result = auth.signInWithEmailAndPassword(emailToSignIn, password).await()
+        val result = auth.signInWithEmailAndPassword(emailToSignIn, derivedAuthSecret).await()
         val signedInUser = result.user
             ?: return Result.failure(IllegalStateException("Could not open user session."))
         runCatching { signedInUser.reload().await() }
@@ -317,7 +356,169 @@ suspend fun loginWithUsernameOrEmail(
     } catch (e: Exception) {
         Log.w(TAG, "Sign-in failed", e)
         Result.failure(
-            IllegalStateException(mapFirebaseError(e, "Invalid username or password."))
+            IllegalStateException(mapFirebaseError(e, "Invalid username or PIN."))
+        )
+    }
+}
+
+internal fun extractOobCode(rawInput: String): String {
+    val trimmed = rawInput.trim().take(1024)
+    if (trimmed.isEmpty()) return ""
+    if (trimmed.contains("oobCode=", ignoreCase = true)) {
+        val parsed = runCatching { Uri.parse(trimmed).getQueryParameter("oobCode") }.getOrNull()
+        if (!parsed.isNullOrBlank()) {
+            return parsed.trim()
+        }
+    }
+    return trimmed
+}
+
+suspend fun sendPinResetEmail(
+    db: FirebaseFirestore,
+    auth: FirebaseAuth = Firebase.auth,
+    rawIdentifier: String
+): Result<String> {
+    val email = resolveEmailForIdentifier(db, rawIdentifier).getOrElse { return Result.failure(it) }
+    if (email.endsWith("@$LEGACY_SYNTHETIC_DOMAIN")) {
+        return Result.failure(
+            IllegalStateException("This legacy username has no recovery email. Use Old / Temp Password instead.")
+        )
+    }
+    return try {
+        auth.sendPasswordResetEmail(email).await()
+        Result.success(email)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to send PIN reset email", e)
+        Result.failure(
+            IllegalStateException(mapFirebaseError(e, "Could not send reset email. Please try again."))
+        )
+    }
+}
+
+suspend fun confirmPinResetWithCode(
+    auth: FirebaseAuth = Firebase.auth,
+    rawCodeOrUrl: String,
+    newPin: String
+): Result<FirebaseUser> {
+    val oobCode = extractOobCode(rawCodeOrUrl)
+    if (oobCode.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Paste the reset link or code from your email."))
+    }
+    if (!isValidPinFormat(newPin)) {
+        return Result.failure(IllegalArgumentException("New PIN must be exactly 4 digits."))
+    }
+    return try {
+        val verifiedEmail = auth.verifyPasswordResetCode(oobCode).await().trim().lowercase()
+        if (verifiedEmail.isEmpty()) {
+            return Result.failure(IllegalStateException("Could not verify reset code."))
+        }
+        val newDerivedSecret = derivePinAuthSecret(verifiedEmail, newPin)
+        auth.confirmPasswordReset(oobCode, newDerivedSecret).await()
+
+        val signInResult = auth.signInWithEmailAndPassword(verifiedEmail, newDerivedSecret).await()
+        val signedInUser = signInResult.user
+            ?: return Result.failure(IllegalStateException("PIN reset succeeded, please log in."))
+        runCatching { signedInUser.reload().await() }
+        Result.success(auth.currentUser ?: signedInUser)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to confirm PIN reset with code", e)
+        Result.failure(
+            IllegalStateException(mapFirebaseError(e, "Reset code is invalid or expired. Please request a new reset email."))
+        )
+    }
+}
+
+suspend fun resetPinWithCurrentCredential(
+    db: FirebaseFirestore,
+    auth: FirebaseAuth = Firebase.auth,
+    rawIdentifier: String,
+    currentCredential: String,
+    newPin: String
+): Result<FirebaseUser> {
+    if (currentCredential.isBlank()) {
+        return Result.failure(IllegalArgumentException("Enter your old or temporary password."))
+    }
+    if (!isValidPinFormat(newPin)) {
+        return Result.failure(IllegalArgumentException("New PIN must be exactly 4 digits."))
+    }
+    val email = resolveEmailForIdentifier(db, rawIdentifier).getOrElse { return Result.failure(it) }
+    val signInSecret = if (isValidPinFormat(currentCredential.trim())) {
+        derivePinAuthSecret(email, currentCredential.trim())
+    } else {
+        currentCredential
+    }
+    val newDerivedSecret = derivePinAuthSecret(email, newPin)
+    return try {
+        val result = auth.signInWithEmailAndPassword(email, signInSecret).await()
+        val user = result.user
+            ?: return Result.failure(IllegalStateException("Could not verify your account."))
+        user.updatePassword(newDerivedSecret).await()
+        runCatching { user.reload().await() }
+        Result.success(auth.currentUser ?: user)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: FirebaseAuthInvalidCredentialsException) {
+        Result.failure(
+            IllegalArgumentException("Old or temporary password is incorrect.")
+        )
+    } catch (e: FirebaseAuthInvalidUserException) {
+        Result.failure(
+            IllegalStateException("Account not found. Please check your username or email.")
+        )
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to reset PIN with credential", e)
+        Result.failure(
+            IllegalStateException(mapFirebaseError(e, "Could not verify old/temporary password. Please try again."))
+        )
+    }
+}
+
+suspend fun updateLoginPin(
+    auth: FirebaseAuth = Firebase.auth,
+    newPin: String,
+    currentPinOrPassword: String? = null
+): Result<Unit> {
+    if (!isValidPinFormat(newPin)) {
+        return Result.failure(IllegalArgumentException("New PIN must be exactly 4 digits."))
+    }
+    val user = auth.currentUser
+        ?: return Result.failure(IllegalStateException("Please sign in again to update your PIN."))
+    val email = user.email?.trim()?.lowercase().orEmpty()
+    if (email.isEmpty()) {
+        return Result.failure(IllegalStateException("Account email is missing."))
+    }
+
+    val newDerivedSecret = derivePinAuthSecret(email, newPin)
+    return try {
+        if (!currentPinOrPassword.isNullOrBlank()) {
+            val reauthSecret = if (isValidPinFormat(currentPinOrPassword)) {
+                derivePinAuthSecret(email, currentPinOrPassword)
+            } else {
+                currentPinOrPassword
+            }
+            val credential = EmailAuthProvider.getCredential(email, reauthSecret)
+            user.reauthenticate(credential).await()
+        }
+        user.updatePassword(newDerivedSecret).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: FirebaseAuthRecentLoginRequiredException) {
+        Result.failure(
+            IllegalStateException("RECENT_LOGIN_REQUIRED")
+        )
+    } catch (e: FirebaseAuthInvalidCredentialsException) {
+        Result.failure(
+            IllegalArgumentException("Current PIN or password is incorrect.")
+        )
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to update login PIN", e)
+        Result.failure(
+            IllegalStateException(mapFirebaseError(e, "Unable to update login PIN. Please try again."))
         )
     }
 }
@@ -379,8 +580,11 @@ fun signOutWithCleanup(
 
 private fun mapFirebaseError(error: Throwable?, fallback: String): String {
     if (error == null) return fallback
+    if (error is FirebaseAuthActionCodeException) {
+        return "Reset link or code is invalid or expired. Please request a new reset email."
+    }
     if (error is FirebaseAuthInvalidUserException || error is FirebaseAuthInvalidCredentialsException) {
-        return "Invalid username/email or password."
+        return "Invalid username/email or PIN."
     }
     if (error is FirebaseTooManyRequestsException) {
         return "Too many requests. Please wait a moment before trying again."

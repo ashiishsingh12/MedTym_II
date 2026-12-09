@@ -16,7 +16,9 @@ data class CachedReminderEntry(
     val medicineId: String,
     val memberName: String,
     val medicineName: String,
+    val power: String = "",
     val dosage: String,
+    val formLabel: String = "",
     val mealRelation: MealRelation,
     val slot: TimeSlot,
     val hour: Int,
@@ -65,7 +67,9 @@ object AlarmScheduleCache {
                                 medicineId = med.id,
                                 memberName = memberName,
                                 medicineName = med.name,
+                                power = med.power.trim(),
                                 dosage = med.dosage,
+                                formLabel = med.formDisplayName(),
                                 mealRelation = med.mealRelationFor(slot),
                                 slot = slot,
                                 hour = med.hourFor(slot),
@@ -101,7 +105,9 @@ object AlarmScheduleCache {
                             medicineId = obj.getString("medicineId"),
                             memberName = obj.optString("memberName", "Self").ifBlank { "Self" },
                             medicineName = obj.getString("medicineName"),
+                            power = obj.optString("power", ""),
                             dosage = obj.getString("dosage"),
+                            formLabel = obj.optString("formLabel", ""),
                             mealRelation = MealRelation.fromRaw(obj.optString("mealRelation")),
                             slot = TimeSlot.fromRaw(obj.optString("slot")),
                             hour = obj.getInt("hour"),
@@ -145,7 +151,9 @@ object AlarmScheduleCache {
                     put("medicineId", entry.medicineId)
                     put("memberName", entry.memberName)
                     put("medicineName", entry.medicineName)
+                    put("power", entry.power)
                     put("dosage", entry.dosage)
+                    put("formLabel", entry.formLabel)
                     put("mealRelation", entry.mealRelation.name)
                     put("slot", entry.slot.name)
                     put("hour", entry.hour)

@@ -27,7 +27,9 @@ class ReminderActionReceiver : BroadcastReceiver() {
         val medicineId = intent.getStringExtra(ReminderReceiver.EXTRA_MEDICINE_ID) ?: return
         val memberName = intent.getStringExtra(ReminderReceiver.EXTRA_MEMBER_NAME)?.ifBlank { "Self" } ?: "Self"
         val medicineName = intent.getStringExtra(ReminderReceiver.EXTRA_MEDICINE_NAME) ?: "Medicine"
+        val power = intent.getStringExtra(ReminderReceiver.EXTRA_POWER).orEmpty()
         val dosage = intent.getStringExtra(ReminderReceiver.EXTRA_DOSAGE) ?: "1 dose"
+        val formLabel = intent.getStringExtra(ReminderReceiver.EXTRA_FORM_LABEL).orEmpty()
         val mealRelation = MealRelation.fromRaw(intent.getStringExtra(ReminderReceiver.EXTRA_MEAL_RELATION))
         val slot = TimeSlot.fromRaw(intent.getStringExtra(ReminderReceiver.EXTRA_SLOT))
         val hour = intent.getIntExtra(ReminderReceiver.EXTRA_HOUR, slot.defaultHour)
@@ -40,7 +42,9 @@ class ReminderActionReceiver : BroadcastReceiver() {
                     medicineId = medicineId,
                     memberName = memberName,
                     medicineName = medicineName,
+                    power = power,
                     dosage = dosage,
+                    formLabel = formLabel,
                     mealRelation = mealRelation,
                     slot = slot,
                     hour = hour,

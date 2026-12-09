@@ -8,8 +8,12 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
@@ -26,6 +30,7 @@ import java.time.Period
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToLong
 
 enum class StepsConnectionState {
     LOADING,
@@ -61,7 +66,11 @@ data class DailyStepBucket(
 data class StepsDashboardSnapshot(
     val connectionState: StepsConnectionState = StepsConnectionState.LOADING,
     val todaySteps: Long = 0L,
+    val distanceKm: Double = 0.0,
+    val caloriesKcal: Long = 0L,
+    val heartPoints: Long = 0L,
     val dailyGoal: Long = DEFAULT_DAILY_STEP_GOAL,
+    val hasExtraFitnessPermissions: Boolean = true,
     val lastSyncedAtMillis: Long = 0L,
     val errorMessage: String? = null
 ) {
@@ -89,8 +98,18 @@ object HealthConnectStepsManager {
     private const val PREFS_NAME = "medtym_steps_prefs"
     private const val KEY_DAILY_GOAL = "daily_step_goal"
 
-    val READ_STEPS_PERMISSIONS: Set<String> = setOf(
-        HealthPermission.getReadPermission(StepsRecord::class)
+    private val PERM_READ_STEPS = HealthPermission.getReadPermission(StepsRecord::class)
+    private val PERM_READ_DISTANCE = HealthPermission.getReadPermission(DistanceRecord::class)
+    private val PERM_READ_CALORIES = HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
+    private val PERM_READ_EXERCISE = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
+
+    val READ_STEPS_PERMISSIONS: Set<String> = setOf(PERM_READ_STEPS)
+
+    val READ_FITNESS_PERMISSIONS: Set<String> = setOf(
+        PERM_READ_STEPS,
+        PERM_READ_DISTANCE,
+        PERM_READ_CALORIES,
+        PERM_READ_EXERCISE
     )
 
     fun createPermissionContract() = PermissionController.createRequestPermissionResultContract()
@@ -196,17 +215,48 @@ object HealthConnectStepsManager {
             val today = LocalDate.now()
             val start = today.atStartOfDay()
             val end = today.plusDays(1).atStartOfDay()
+
+            val metricsToRead = LinkedHashSet<AggregateMetric<*>>().apply {
+                add(StepsRecord.COUNT_TOTAL)
+                if (PERM_READ_DISTANCE in granted) add(DistanceRecord.DISTANCE_TOTAL)
+                if (PERM_READ_CALORIES in granted) add(TotalCaloriesBurnedRecord.ENERGY_TOTAL)
+                if (PERM_READ_EXERCISE in granted) add(ExerciseSessionRecord.EXERCISE_DURATION_TOTAL)
+            }
+
             val response = client.aggregate(
                 AggregateRequest(
-                    metrics = setOf(StepsRecord.COUNT_TOTAL),
+                    metrics = metricsToRead,
                     timeRangeFilter = TimeRangeFilter.between(start, end)
                 )
             )
-            val steps = response[StepsRecord.COUNT_TOTAL] ?: 0L
+            val steps = (response[StepsRecord.COUNT_TOTAL] ?: 0L).coerceAtLeast(0L)
+            val distanceKm = if (PERM_READ_DISTANCE in granted) {
+                (response[DistanceRecord.DISTANCE_TOTAL]?.inKilometers ?: 0.0).coerceAtLeast(0.0)
+            } else {
+                0.0
+            }
+            val caloriesKcal = if (PERM_READ_CALORIES in granted) {
+                (response[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories ?: 0.0)
+                    .roundToLong()
+                    .coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val heartPoints = if (PERM_READ_EXERCISE in granted) {
+                (response[ExerciseSessionRecord.EXERCISE_DURATION_TOTAL]?.toMinutes() ?: 0L)
+                    .coerceAtLeast(0L)
+            } else {
+                0L
+            }
+
             StepsDashboardSnapshot(
                 connectionState = StepsConnectionState.CONNECTED,
-                todaySteps = steps.coerceAtLeast(0L),
+                todaySteps = steps,
+                distanceKm = distanceKm,
+                caloriesKcal = caloriesKcal,
+                heartPoints = heartPoints,
                 dailyGoal = goal,
+                hasExtraFitnessPermissions = granted.containsAll(READ_FITNESS_PERMISSIONS),
                 lastSyncedAtMillis = System.currentTimeMillis()
             )
         } catch (e: SecurityException) {

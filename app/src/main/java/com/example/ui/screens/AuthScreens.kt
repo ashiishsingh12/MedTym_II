@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,14 +42,18 @@ import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,16 +87,21 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.auth.PIN_LENGTH
 import com.example.data.auth.REQUIRE_EMAIL_VERIFICATION
 import com.example.data.auth.UserRegistrationForm
 import com.example.data.auth.UsernameAvailability
 import com.example.data.auth.checkEmailVerified
 import com.example.data.auth.checkUsernameAvailability
+import com.example.data.auth.confirmPinResetWithCode
+import com.example.data.auth.isValidPinFormat
 import com.example.data.auth.isValidUsernameFormat
 import com.example.data.auth.loginWithUsernameOrEmail
 import com.example.data.auth.normalizeUsername
 import com.example.data.auth.registerWithUsername
 import com.example.data.auth.resendVerificationEmail
+import com.example.data.auth.resetPinWithCurrentCredential
+import com.example.data.auth.sendPinResetEmail
 import com.example.model.IndiaLocations
 import com.example.model.formatDateKeyDmy
 import com.example.model.utcMillisToDateKey
@@ -371,10 +381,47 @@ private fun LoginContent(
 ) {
     val scope = rememberCoroutineScope()
     var identifier by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
+    var pinVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showResetPinDialog by remember { mutableStateOf(false) }
+
+    if (showResetPinDialog) {
+        ResetPinDialog(
+            db = db,
+            auth = auth,
+            initialIdentifier = identifier,
+            onDismiss = { showResetPinDialog = false },
+            onPinResetLoggedIn = { refreshedUser ->
+                showResetPinDialog = false
+                if (!REQUIRE_EMAIL_VERIFICATION || refreshedUser.isEmailVerified) {
+                    onEmailVerifiedLogin()
+                }
+            }
+        )
+    }
+
+    val submitLogin: () -> Unit = {
+        isLoading = true
+        errorMessage = null
+        scope.launch {
+            val result = loginWithUsernameOrEmail(
+                db = db,
+                auth = auth,
+                rawIdentifier = identifier,
+                pin = pin
+            )
+            isLoading = false
+            result.onSuccess { refreshedUser ->
+                if (!REQUIRE_EMAIL_VERIFICATION || refreshedUser.isEmailVerified) {
+                    onEmailVerifiedLogin()
+                }
+            }.onFailure { err ->
+                errorMessage = err.localizedMessage ?: "Invalid username/email or PIN."
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -434,13 +481,24 @@ private fun LoginContent(
         )
 
         OutlinedTextField(
-            value = password,
-            onValueChange = {
-                password = it
+            value = pin,
+            onValueChange = { raw ->
+                val digitsOnly = raw.filter { it.isDigit() }.take(PIN_LENGTH)
+                pin = digitsOnly
                 errorMessage = null
             },
-            label = { Text("Password") },
-            placeholder = { Text("Enter password") },
+            label = { Text("4-Digit PIN") },
+            placeholder = { Text("••••") },
+            supportingText = {
+                Text(
+                    text = "${pin.length}/$PIN_LENGTH digits",
+                    color = if (isValidPinFormat(pin)) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Filled.Lock,
@@ -448,26 +506,53 @@ private fun LoginContent(
                 )
             },
             trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                IconButton(onClick = { pinVisible = !pinVisible }) {
                     Icon(
-                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                        imageVector = if (pinVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = if (pinVisible) "Hide PIN" else "Show PIN"
                     )
                 }
             },
             colors = medtymOutlinedFieldColors(),
             singleLine = true,
             enabled = !isLoading,
-            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
+                keyboardType = KeyboardType.NumberPassword,
                 imeAction = ImeAction.Done
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (!isLoading) submitLogin()
+                }
             ),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("login_password_input")
+                .testTag("login_pin_input")
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(
+                onClick = { showResetPinDialog = true },
+                enabled = !isLoading,
+                modifier = Modifier.testTag("forgot_pin_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Pin,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Forgot / Reset PIN?",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
 
         if (!errorMessage.isNullOrBlank()) {
             Surface(
@@ -485,26 +570,7 @@ private fun LoginContent(
         }
 
         Button(
-            onClick = {
-                isLoading = true
-                errorMessage = null
-                scope.launch {
-                    val result = loginWithUsernameOrEmail(
-                        db = db,
-                        auth = auth,
-                        rawIdentifier = identifier,
-                        password = password
-                    )
-                    isLoading = false
-                    result.onSuccess { refreshedUser ->
-                        if (!REQUIRE_EMAIL_VERIFICATION || refreshedUser.isEmailVerified) {
-                            onEmailVerifiedLogin()
-                        }
-                    }.onFailure { err ->
-                        errorMessage = err.localizedMessage ?: "Invalid username/email or password."
-                    }
-                }
-            },
+            onClick = submitLogin,
             enabled = !isLoading,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
@@ -566,10 +632,10 @@ private fun RegistrationContent(
     var city by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var confirmPasswordVisible by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var pinVisible by remember { mutableStateOf(false) }
+    var confirmPinVisible by remember { mutableStateOf(false) }
     var showDobPicker by remember { mutableStateOf(false) }
 
     var isSubmitting by remember { mutableStateOf(false) }
@@ -1025,67 +1091,99 @@ private fun RegistrationContent(
                         .testTag("register_email_input")
                 )
 
-                // 10. Password (single row)
+                // 10. 4-Digit PIN (single row)
                 OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; errorMessage = null },
-                    label = { Text("Password") },
-                    placeholder = { Text("At least 6 characters") },
+                    value = pin,
+                    onValueChange = { raw ->
+                        pin = raw.filter { it.isDigit() }.take(PIN_LENGTH)
+                        errorMessage = null
+                    },
+                    label = { Text("4-Digit PIN") },
+                    placeholder = { Text("Enter 4-digit PIN") },
+                    supportingText = {
+                        Text(
+                            text = "${pin.length}/$PIN_LENGTH digits",
+                            color = if (isValidPinFormat(pin)) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    },
                     leadingIcon = {
                         Icon(imageVector = Icons.Filled.Lock, contentDescription = null)
                     },
                     trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        IconButton(onClick = { pinVisible = !pinVisible }) {
                             Icon(
-                                imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                imageVector = if (pinVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (pinVisible) "Hide PIN" else "Show PIN"
                             )
                         }
                     },
                     colors = medtymOutlinedFieldColors(),
                     singleLine = true,
                     enabled = !isSubmitting,
-                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
+                        keyboardType = KeyboardType.NumberPassword,
                         imeAction = ImeAction.Next
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("register_password_input")
+                        .testTag("register_pin_input")
                 )
 
-                // 11. Confirm Password (single row)
+                // 11. Confirm 4-Digit PIN (single row)
                 OutlinedTextField(
-                    value = confirmPassword,
-                    onValueChange = { confirmPassword = it; errorMessage = null },
-                    label = { Text("Confirm password") },
-                    placeholder = { Text("Re-enter password") },
+                    value = confirmPin,
+                    onValueChange = { raw ->
+                        confirmPin = raw.filter { it.isDigit() }.take(PIN_LENGTH)
+                        errorMessage = null
+                    },
+                    label = { Text("Confirm 4-Digit PIN") },
+                    placeholder = { Text("Re-enter 4-digit PIN") },
+                    supportingText = {
+                        Text(
+                            text = if (confirmPin.isNotEmpty() && pin != confirmPin) {
+                                "PINs do not match"
+                            } else {
+                                "${confirmPin.length}/$PIN_LENGTH digits"
+                            },
+                            color = if (confirmPin.isNotEmpty() && pin != confirmPin) {
+                                MaterialTheme.colorScheme.error
+                            } else if (isValidPinFormat(confirmPin)) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    },
                     leadingIcon = {
                         Icon(imageVector = Icons.Filled.Lock, contentDescription = null)
                     },
                     trailingIcon = {
-                        IconButton(onClick = { confirmPasswordVisible = !confirmPasswordVisible }) {
+                        IconButton(onClick = { confirmPinVisible = !confirmPinVisible }) {
                             Icon(
-                                imageVector = if (confirmPasswordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = if (confirmPasswordVisible) "Hide password" else "Show password"
+                                imageVector = if (confirmPinVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (confirmPinVisible) "Hide PIN" else "Show PIN"
                             )
                         }
                     },
                     colors = medtymOutlinedFieldColors(),
                     singleLine = true,
                     enabled = !isSubmitting,
-                    isError = confirmPassword.isNotEmpty() && password != confirmPassword,
-                    visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    isError = confirmPin.isNotEmpty() && pin != confirmPin,
+                    visualTransformation = if (confirmPinVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
+                        keyboardType = KeyboardType.NumberPassword,
                         imeAction = ImeAction.Done
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("register_confirm_password_input")
+                        .testTag("register_confirm_pin_input")
                 )
 
                 if (!errorMessage.isNullOrBlank()) {
@@ -1107,8 +1205,12 @@ private fun RegistrationContent(
 
                 Button(
                     onClick = {
-                        if (password != confirmPassword) {
-                            errorMessage = "Passwords do not match."
+                        if (!isValidPinFormat(pin)) {
+                            errorMessage = "Please enter a 4-digit PIN."
+                            return@Button
+                        }
+                        if (pin != confirmPin) {
+                            errorMessage = "PINs do not match."
                             return@Button
                         }
                         isSubmitting = true
@@ -1119,7 +1221,7 @@ private fun RegistrationContent(
                                 auth = auth,
                                 form = UserRegistrationForm(
                                     username = username,
-                                    password = password,
+                                    pin = pin,
                                     firstName = firstName,
                                     lastName = lastName,
                                     gender = gender,
@@ -1186,4 +1288,348 @@ private fun RegistrationContent(
         }
     }
 }
+
+private enum class ResetPinMode {
+    EMAIL_RESET,
+    EXISTING_OR_TEMP_PASSWORD
+}
+
+@Composable
+private fun ResetPinDialog(
+    db: FirebaseFirestore,
+    auth: FirebaseAuth,
+    initialIdentifier: String,
+    onDismiss: () -> Unit,
+    onPinResetLoggedIn: (com.google.firebase.auth.FirebaseUser) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf(ResetPinMode.EMAIL_RESET) }
+    var identifier by remember { mutableStateOf(initialIdentifier) }
+    var currentOrTempPassword by remember { mutableStateOf("") }
+    var currentPassVisible by remember { mutableStateOf(false) }
+    var resetLinkOrCode by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var isWorking by remember { mutableStateOf(false) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isWorking) onDismiss() },
+        title = { Text("Reset 4-Digit PIN") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = mode == ResetPinMode.EMAIL_RESET,
+                        onClick = {
+                            mode = ResetPinMode.EMAIL_RESET
+                            errorMessage = null
+                        },
+                        enabled = !isWorking,
+                        label = { Text("Email Reset") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reset_pin_mode_email")
+                    )
+                    FilterChip(
+                        selected = mode == ResetPinMode.EXISTING_OR_TEMP_PASSWORD,
+                        onClick = {
+                            mode = ResetPinMode.EXISTING_OR_TEMP_PASSWORD
+                            errorMessage = null
+                        },
+                        enabled = !isWorking,
+                        label = { Text("Old Password") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reset_pin_mode_password")
+                    )
+                }
+
+                if (mode == ResetPinMode.EMAIL_RESET) {
+                    Text(
+                        text = "Send a reset link to your registered email, then paste the reset link/code below (or set a temporary password via the link and use Old Password).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedTextField(
+                        value = identifier,
+                        onValueChange = {
+                            if (it.length <= 120) identifier = it
+                            errorMessage = null
+                        },
+                        label = { Text("Username or Email") },
+                        placeholder = { Text("Enter username or email") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Filled.Person, contentDescription = null)
+                        },
+                        singleLine = true,
+                        enabled = !isWorking,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = medtymOutlinedFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_pin_identifier_input")
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            isWorking = true
+                            errorMessage = null
+                            infoMessage = null
+                            scope.launch {
+                                val res = sendPinResetEmail(
+                                    db = db,
+                                    auth = auth,
+                                    rawIdentifier = identifier
+                                )
+                                isWorking = false
+                                res.onSuccess { resolvedEmail ->
+                                    infoMessage = "Reset email sent to $resolvedEmail. Check Inbox or Spam."
+                                }.onFailure { err ->
+                                    errorMessage = err.localizedMessage ?: "Failed to send reset email."
+                                }
+                            }
+                        },
+                        enabled = !isWorking,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("send_pin_reset_email_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Email,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Send Reset Email")
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                    OutlinedTextField(
+                        value = resetLinkOrCode,
+                        onValueChange = {
+                            if (it.length <= 1024) resetLinkOrCode = it
+                            errorMessage = null
+                        },
+                        label = { Text("Reset Link or Code") },
+                        placeholder = { Text("Paste link or code from email") },
+                        singleLine = true,
+                        enabled = !isWorking,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = medtymOutlinedFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_pin_code_input")
+                    )
+                } else {
+                    Text(
+                        text = "Enter your old password (or temporary password from reset email) to switch directly to a new 4-digit PIN.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedTextField(
+                        value = identifier,
+                        onValueChange = {
+                            if (it.length <= 120) identifier = it
+                            errorMessage = null
+                        },
+                        label = { Text("Username or Email") },
+                        placeholder = { Text("Enter username or email") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Filled.Person, contentDescription = null)
+                        },
+                        singleLine = true,
+                        enabled = !isWorking,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = medtymOutlinedFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_pin_identifier_input")
+                    )
+
+                    OutlinedTextField(
+                        value = currentOrTempPassword,
+                        onValueChange = {
+                            currentOrTempPassword = it
+                            errorMessage = null
+                        },
+                        label = { Text("Old or Temporary Password") },
+                        placeholder = { Text("Enter existing password") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Filled.Lock, contentDescription = null)
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { currentPassVisible = !currentPassVisible }) {
+                                Icon(
+                                    imageVector = if (currentPassVisible) {
+                                        Icons.Filled.VisibilityOff
+                                    } else {
+                                        Icons.Filled.Visibility
+                                    },
+                                    contentDescription = if (currentPassVisible) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        enabled = !isWorking,
+                        visualTransformation = if (currentPassVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = medtymOutlinedFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_pin_old_password_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = newPin,
+                    onValueChange = { raw ->
+                        newPin = raw.filter { it.isDigit() }.take(PIN_LENGTH)
+                        errorMessage = null
+                    },
+                    label = { Text("New 4-Digit PIN") },
+                    placeholder = { Text("••••") },
+                    supportingText = { Text("${newPin.length}/$PIN_LENGTH digits") },
+                    singleLine = true,
+                    enabled = !isWorking,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = medtymOutlinedFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reset_pin_new_input")
+                )
+
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = { raw ->
+                        confirmPin = raw.filter { it.isDigit() }.take(PIN_LENGTH)
+                        errorMessage = null
+                    },
+                    label = { Text("Confirm 4-Digit PIN") },
+                    placeholder = { Text("••••") },
+                    isError = confirmPin.isNotEmpty() && newPin != confirmPin,
+                    singleLine = true,
+                    enabled = !isWorking,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = medtymOutlinedFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reset_pin_confirm_input")
+                )
+
+                infoMessage?.let { msg ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                errorMessage?.let { msg ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (!isValidPinFormat(newPin)) {
+                        errorMessage = "Enter a 4-digit numeric PIN."
+                        return@Button
+                    }
+                    if (newPin != confirmPin) {
+                        errorMessage = "PINs do not match."
+                        return@Button
+                    }
+                    isWorking = true
+                    errorMessage = null
+                    scope.launch {
+                        val res = if (mode == ResetPinMode.EMAIL_RESET) {
+                            confirmPinResetWithCode(
+                                auth = auth,
+                                rawCodeOrUrl = resetLinkOrCode,
+                                newPin = newPin
+                            )
+                        } else {
+                            resetPinWithCurrentCredential(
+                                db = db,
+                                auth = auth,
+                                rawIdentifier = identifier,
+                                currentCredential = currentOrTempPassword,
+                                newPin = newPin
+                            )
+                        }
+                        isWorking = false
+                        res.onSuccess { user ->
+                            onPinResetLoggedIn(user)
+                        }.onFailure { err ->
+                            errorMessage = err.localizedMessage ?: "PIN reset failed."
+                        }
+                    }
+                },
+                enabled = !isWorking,
+                modifier = Modifier.testTag("confirm_reset_pin_button")
+            ) {
+                if (isWorking) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Text("Reset PIN")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isWorking
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
 

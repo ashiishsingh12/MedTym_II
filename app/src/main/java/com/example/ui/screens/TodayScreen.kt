@@ -32,18 +32,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1609,8 +1611,11 @@ private fun DailyStepsDashboardCard(
     val formattedSteps = remember(stepsState.todaySteps) {
         java.text.NumberFormat.getIntegerInstance().format(stepsState.todaySteps)
     }
-    val formattedGoal = remember(stepsState.dailyGoal) {
-        java.text.NumberFormat.getIntegerInstance().format(stepsState.dailyGoal)
+    val compactGoalLabel = remember(stepsState.dailyGoal) {
+        formatCompactStepGoal(stepsState.dailyGoal)
+    }
+    val distanceLabel = remember(stepsState.distanceKm) {
+        String.format(Locale.getDefault(), "%.2f km", stepsState.distanceKm)
     }
 
     Card(
@@ -1632,8 +1637,8 @@ private fun DailyStepsDashboardCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1645,81 +1650,42 @@ private fun DailyStepsDashboardCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = stepsAccent.copy(alpha = 0.14f),
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
-                                contentDescription = "Daily steps",
+                                contentDescription = "Today's Steps",
                                 tint = stepsAccent,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Today's Steps",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = "Health Connect",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        val subStatus = when (stepsState.connectionState) {
-                            StepsConnectionState.CONNECTED -> "Goal: $formattedGoal steps • Tap for Daily / Weekly / Monthly"
-                            StepsConnectionState.PERMISSION_REQUIRED -> "Connect Google Health Connect to sync daily steps"
-                            StepsConnectionState.PROVIDER_UPDATE_REQUIRED -> "Install or update Health Connect app to sync steps"
-                            StepsConnectionState.SDK_UNAVAILABLE -> "Health Connect requires Android 9+ with Health Connect installed"
-                            StepsConnectionState.LOADING -> "Syncing with Google Health Connect..."
-                        }
-                        Text(
-                            text = subStatus,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Today's Steps",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (stepsState.connectionState == StepsConnectionState.CONNECTED) {
-                        IconButton(
-                            onClick = onRefresh,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("dashboard_steps_refresh_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Refresh steps",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                if (stepsState.connectionState == StepsConnectionState.CONNECTED) {
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("dashboard_steps_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Refresh activity",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Open Steps History",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
@@ -1730,53 +1696,86 @@ private fun DailyStepsDashboardCard(
                         animationSpec = spring(),
                         label = "dashboardStepsProgress"
                     )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.Bottom
                     ) {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = formattedSteps,
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("dashboard_steps_count")
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "steps",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = stepsAccent.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = "${stepsState.progressPercent}% of goal",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = stepsAccent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = formattedSteps,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("dashboard_steps_count")
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "steps",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
                     }
-                    LinearProgressIndicator(
-                        progress = { animatedStepsProgress },
-                        color = stepsAccent,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        strokeCap = StrokeCap.Round,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FitMetricPill(
+                            icon = Icons.Filled.Route,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            value = distanceLabel,
+                            label = "Distance",
+                            modifier = Modifier.weight(1f)
+                        )
+                        FitMetricPill(
+                            icon = Icons.Filled.Favorite,
+                            iconTint = androidx.compose.ui.graphics.Color(0xFFE53935),
+                            value = "${stepsState.heartPoints}",
+                            label = "Heart Pts",
+                            modifier = Modifier.weight(1f)
+                        )
+                        FitMetricPill(
+                            icon = Icons.Filled.LocalFireDepartment,
+                            iconTint = androidx.compose.ui.graphics.Color(0xFFFB8C00),
+                            value = "${stepsState.caloriesKcal}",
+                            label = "Cal",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { animatedStepsProgress },
+                            color = stepsAccent,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = compactGoalLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = stepsAccent,
+                            modifier = Modifier.testTag("dashboard_steps_goal_label")
+                        )
+                    }
                 }
 
                 StepsConnectionState.PERMISSION_REQUIRED -> {
+                    Text(
+                        text = "Connect Health Connect to sync daily steps, km, heart points & calories.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1791,7 +1790,7 @@ private fun DailyStepsDashboardCard(
                                 .testTag("connect_health_connect_button")
                         ) {
                             Text(
-                                text = "Connect Health Connect",
+                                text = "Connect",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1845,6 +1844,62 @@ private fun DailyStepsDashboardCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FitMetricPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: androidx.compose.ui.graphics.Color,
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp)
+            )
+            Column {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun formatCompactStepGoal(goal: Long): String {
+    return when {
+        goal < 1_000L -> goal.toString()
+        goal % 1_000L == 0L -> "${goal / 1_000L}K"
+        else -> {
+            val formatted = String.format(Locale.US, "%.1f", goal / 1000.0).removeSuffix(".0")
+            "${formatted}K"
         }
     }
 }

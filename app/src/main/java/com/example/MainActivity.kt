@@ -70,6 +70,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -102,6 +103,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -136,12 +138,18 @@ import com.example.data.health.StepsDashboardSnapshot
 import com.example.model.FamilyMember
 import com.example.model.Medicine
 import com.example.model.TimeSlot
+import com.example.model.isScheduledOnRecurrence
 import com.example.model.todayDateKey
+import com.example.notifications.AlarmPlaybackService
+import com.example.notifications.AlarmScheduleCache
+import com.example.notifications.AlarmStateBus
 import com.example.notifications.MedicationNotificationHelper
 import com.example.notifications.MedicationReminderScheduler
 import com.example.ui.components.medtymOutlinedFieldColors
+import com.example.ui.screens.AlarmRingtonePickerDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DailySummaryScreen
+import com.example.ui.screens.GoogleMedicineAlarmScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.MedicineEditorSheet
 import com.example.ui.screens.MedicinesScreen
@@ -160,8 +168,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.util.Calendar
 
 const val ROUTE_TODAY = "today"
 const val ROUTE_TIMETABLE = "timetable"
@@ -237,6 +247,7 @@ class MainActivity : ComponentActivity() {
 
         try {
             MedicationNotificationHelper.ensureChannel(this)
+            AlarmPlaybackService.ensureAlarmChannel(this)
         } catch (_: Exception) {
         }
 
@@ -465,9 +476,71 @@ fun MedTimeMainApp(
 
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val activeAlarm by AlarmStateBus.activeAlarm.collectAsStateWithLifecycle()
 
     LaunchedEffect(dashboardState) {
         onDashboardReadyChanged(dashboardState !is UiState.Loading)
+    }
+
+    // Foreground in-app exact minute watcher so Google-style alarm rings immediately inside the app
+    LaunchedEffect(dashboardState) {
+        val data = (dashboardState as? UiState.Success)?.data ?: return@LaunchedEffect
+        while (true) {
+            val nowCal = Calendar.getInstance()
+            val nowHour = nowCal.get(Calendar.HOUR_OF_DAY)
+            val nowMinute = nowCal.get(Calendar.MINUTE)
+            val todayKey = todayDateKey(nowCal)
+            val loggedKeys = data.doseLogs
+                .filter { it.dateKey == todayKey }
+                .mapTo(HashSet()) { "${it.slot}_${it.medicineId}" }
+
+            // Check active member's todayDoses first, then all cached family medicines
+            val matchingDose = data.todayDoses.firstOrNull { dose ->
+                !dose.isTaken &&
+                    !dose.isSkipped &&
+                    dose.hour == nowHour &&
+                    dose.minute == nowMinute &&
+                    "${dose.slot.name}_${dose.medicine.id}" !in loggedKeys
+            }
+            if (matchingDose != null) {
+                AlarmPlaybackService.startAlarm(
+                    context = context,
+                    medicineId = matchingDose.medicine.id,
+                    memberName = matchingDose.memberName,
+                    medicineName = matchingDose.medicine.name,
+                    power = matchingDose.medicine.power,
+                    dosage = matchingDose.medicine.dosage,
+                    formLabel = matchingDose.medicine.formDisplayName(),
+                    mealRelation = matchingDose.medicine.mealRelationFor(matchingDose.slot),
+                    slot = matchingDose.slot,
+                    hour = matchingDose.hour,
+                    minute = matchingDose.minute
+                )
+            } else {
+                val cachedMatch = AlarmScheduleCache.getEntries(context).firstOrNull { entry ->
+                    entry.hour == nowHour &&
+                        entry.minute == nowMinute &&
+                        isScheduledOnRecurrence(todayKey, entry.recurrenceRule()) &&
+                        "${entry.slot.name}_${entry.medicineId}" !in loggedKeys
+                }
+                if (cachedMatch != null) {
+                    AlarmPlaybackService.startAlarm(
+                        context = context,
+                        medicineId = cachedMatch.medicineId,
+                        memberName = cachedMatch.memberName,
+                        medicineName = cachedMatch.medicineName,
+                        power = cachedMatch.power,
+                        dosage = cachedMatch.dosage,
+                        formLabel = cachedMatch.formLabel,
+                        mealRelation = cachedMatch.mealRelation,
+                        slot = cachedMatch.slot,
+                        hour = cachedMatch.hour,
+                        minute = cachedMatch.minute
+                    )
+                }
+            }
+            delay(3_000L)
+        }
     }
 
     LaunchedEffect(viewModel) {
@@ -518,7 +591,7 @@ fun MedTimeMainApp(
             if (granted.containsAll(HealthConnectStepsManager.READ_STEPS_PERMISSIONS)) {
                 snackbarHostState.showSnackbar("Connected to Google Health Connect!")
             } else {
-                snackbarHostState.showSnackbar("Grant Steps permission in Health Connect to sync daily steps.")
+                snackbarHostState.showSnackbar("Grant Health Connect permissions to sync activity.")
             }
         }
     }
@@ -533,7 +606,7 @@ fun MedTimeMainApp(
             }
             else -> {
                 try {
-                    healthConnectPermissionLauncher.launch(HealthConnectStepsManager.READ_STEPS_PERMISSIONS)
+                    healthConnectPermissionLauncher.launch(HealthConnectStepsManager.READ_FITNESS_PERMISSIONS)
                 } catch (e: Exception) {
                     scope.launch {
                         snackbarHostState.showSnackbar("Could not open Health Connect permission prompt.")
@@ -585,6 +658,7 @@ fun MedTimeMainApp(
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingMedicine by remember { mutableStateOf<Medicine?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showRingtoneDialog by remember { mutableStateOf(false) }
     var profileMenuExpanded by remember { mutableStateOf(false) }
     var memberDropdownExpanded by remember { mutableStateOf(false) }
     var showAddMemberDialog by remember { mutableStateOf(false) }
@@ -1075,14 +1149,15 @@ fun MedTimeMainApp(
                             showEditorSheet = true
                         },
                         shape = CircleShape,
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = Color(0xFFE53935),
+                        contentColor = Color.White,
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
                         modifier = Modifier.testTag("fab_add_medicine")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Add,
                             contentDescription = "Add Medicine",
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
@@ -1272,30 +1347,25 @@ fun MedTimeMainApp(
                                                 viewModel.updateMedicineRecurrence(med.id, rule)
                                             },
                                             onTestNotification = { med ->
-                                                if (!MedicationNotificationHelper.hasNotificationPermission(context)) {
-                                                    requestNotificationPermission()
-                                                } else {
-                                                    val previewSlot = med.enabledSlots().firstOrNull() ?: TimeSlot.MORNING
-                                                    val memberName = data.memberNamesById[med.memberId] ?: "Self"
-                                                    val shown = MedicationNotificationHelper.showReminderNotification(
-                                                        context = context,
-                                                        medicineId = med.id,
-                                                        medicineName = med.name,
-                                                        dosage = med.dosage,
-                                                        mealRelation = med.mealRelationFor(previewSlot),
-                                                        slot = previewSlot,
-                                                        hour = med.hourFor(previewSlot),
-                                                        minute = med.minuteFor(previewSlot),
-                                                        isTestPreview = true,
-                                                        memberName = memberName
-                                                    )
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar(
-                                                            if (shown) "Sent test reminder alert for ${med.name}"
-                                                            else "Enable notification permission to preview alerts"
-                                                        )
-                                                    }
-                                                }
+                                                val previewSlot = med.enabledSlots().firstOrNull() ?: TimeSlot.MORNING
+                                                val memberName = data.memberNamesById[med.memberId] ?: "Self"
+                                                AlarmPlaybackService.startAlarm(
+                                                    context = context,
+                                                    medicineId = med.id,
+                                                    memberName = memberName,
+                                                    medicineName = med.name,
+                                                    power = med.power,
+                                                    dosage = med.dosage,
+                                                    formLabel = med.formDisplayName(),
+                                                    mealRelation = med.mealRelationFor(previewSlot),
+                                                    slot = previewSlot,
+                                                    hour = med.hourFor(previewSlot),
+                                                    minute = med.minuteFor(previewSlot),
+                                                    isTestPreview = true
+                                                )
+                                            },
+                                            onOpenRingtoneSettings = {
+                                                showRingtoneDialog = true
                                             }
                                         )
                                     }
@@ -1471,12 +1541,60 @@ fun MedTimeMainApp(
                                         onRequestExactAlarmPermission = requestExactAlarmPermission
                                     )
                                 }
+
+                                if (showRingtoneDialog) {
+                                    AlarmRingtonePickerDialog(
+                                        onDismiss = { showRingtoneDialog = false },
+                                        onRingtoneSelected = { chosen ->
+                                            showRingtoneDialog = false
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    "Alarm ringtone set to ${chosen.title}"
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
                                 }
                             }
                         }
                     }
                 }
             }
+            }
+        }
+
+        // Full-screen in-app Google Alarm overlay whenever a scheduled or test alarm rings
+        AnimatedVisibility(
+            visible = activeAlarm != null,
+            enter = fadeIn(animationSpec = tween(220)),
+            exit = fadeOut(animationSpec = tween(220))
+        ) {
+            val ringingAlarm = activeAlarm
+            if (ringingAlarm != null) {
+                GoogleMedicineAlarmScreen(
+                    alarm = ringingAlarm,
+                    onMarkTaken = {
+                        AlarmPlaybackService.stopMarkTaken(context, ringingAlarm)
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (ringingAlarm.isTestPreview) "Test alarm stopped"
+                                else "Marked ${ringingAlarm.medicineName} as taken"
+                            )
+                        }
+                    },
+                    onSnooze = {
+                        AlarmPlaybackService.stopSnooze(context, ringingAlarm, 10)
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                "Snoozed ${ringingAlarm.medicineName} for 10 minutes"
+                            )
+                        }
+                    },
+                    onDismiss = {
+                        AlarmPlaybackService.stopDismiss(context, ringingAlarm)
+                    }
+                )
             }
         }
     }

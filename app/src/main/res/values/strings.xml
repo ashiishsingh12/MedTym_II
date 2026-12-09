@@ -10,4 +10,6 @@
     <string name="notification_channel_description">Morning, afternoon, evening, and night medication reminder alerts</string>
     <string name="health_connect_rationale_title">Health Connect Permissions</string>
     <string name="steps_history_title">Steps History</string>
+    <string name="alarm_channel_name">Medicine Alarms</string>
+    <string name="alarm_channel_description">Full-screen audible medicine alarms like Google Clock</string>
 </resources>

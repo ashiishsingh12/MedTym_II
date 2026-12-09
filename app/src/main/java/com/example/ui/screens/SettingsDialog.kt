@@ -28,12 +28,16 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,17 +56,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.auth.PIN_LENGTH
+import com.example.data.auth.isValidPinFormat
+import com.example.data.auth.updateLoginPin
 import com.example.model.IndiaLocations
 import com.example.model.TimeSlot
 import com.example.model.UserProfile
@@ -70,11 +81,15 @@ import com.example.model.formatDateKeyDmy
 import com.example.model.formatTime12h
 import com.example.model.normalizePhoneDigits
 import com.example.model.utcMillisToDateKey
+import com.example.notifications.AlarmRingtoneManager
 import com.example.ui.components.GenderDropdownField
 import com.example.ui.components.MedTimePickerDialog
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.components.medtymOutlinedFieldColors
 import com.example.ui.components.rememberSlotVisualStyle
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,9 +142,36 @@ fun SettingsDialog(
     var nightMinute by remember(userProfile) { mutableIntStateOf(userProfile.nightMinute) }
 
     // Locked by default; tapping a field's edit icon unlocks only that field
+    val context = LocalContext.current
     var unlockedFields by remember { mutableStateOf(emptySet<String>()) }
     var showDobPicker by remember { mutableStateOf(false) }
     var activePickerSlot by remember { mutableStateOf<TimeSlot?>(null) }
+    var showRingtonePicker by remember { mutableStateOf(false) }
+    var showChangePinDialog by remember { mutableStateOf(false) }
+    var pinUpdateMessage by remember { mutableStateOf<String?>(null) }
+    var selectedRingtoneTitle by remember {
+        mutableStateOf(AlarmRingtoneManager.getSelectedOption(context).title)
+    }
+
+    if (showRingtonePicker) {
+        AlarmRingtonePickerDialog(
+            onDismiss = { showRingtonePicker = false },
+            onRingtoneSelected = { chosen ->
+                selectedRingtoneTitle = chosen.title
+                showRingtonePicker = false
+            }
+        )
+    }
+
+    if (showChangePinDialog) {
+        ChangeLoginPinDialog(
+            onDismiss = { showChangePinDialog = false },
+            onPinUpdated = {
+                showChangePinDialog = false
+                pinUpdateMessage = "4-digit login PIN updated!"
+            }
+        )
+    }
 
     fun toggleUnlock(fieldKey: String) {
         unlockedFields = if (fieldKey in unlockedFields) {
@@ -568,6 +610,115 @@ fun SettingsDialog(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
+                    Text(
+                        text = "Alarm Sound & Alerts",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        onClick = { showRingtonePicker = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_alarm_ringtone_picker")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "Alarm Ringtone",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = selectedRingtoneTitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Change alarm ringtone",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        onClick = { showChangePinDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_change_pin_dialog")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Pin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "4-Digit Login PIN",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = pinUpdateMessage ?: "Set or change your 4-digit PIN",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (pinUpdateMessage != null) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Change 4-digit login PIN",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -832,4 +983,155 @@ private fun DefaultTimeRow(
             }
         }
     }
+}
+
+@Composable
+private fun ChangeLoginPinDialog(
+    onDismiss: () -> Unit,
+    onPinUpdated: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var currentCredential by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmNewPin by remember { mutableStateOf("") }
+    var requireCurrentPrompt by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = { Text("Set 4-Digit Login PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Use a 4-digit numeric PIN the next time you sign in to Medtym.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (requireCurrentPrompt) {
+                    OutlinedTextField(
+                        value = currentCredential,
+                        onValueChange = {
+                            currentCredential = it
+                            errorMessage = null
+                        },
+                        label = { Text("Current PIN or Password") },
+                        placeholder = { Text("Verify to confirm change") },
+                        singleLine = true,
+                        enabled = !isSaving,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = medtymOutlinedFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("change_pin_current_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = newPin,
+                    onValueChange = { raw ->
+                        newPin = raw.filter { it.isDigit() }.take(PIN_LENGTH)
+                        errorMessage = null
+                    },
+                    label = { Text("New 4-Digit PIN") },
+                    placeholder = { Text("••••") },
+                    supportingText = { Text("${newPin.length}/$PIN_LENGTH digits") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = medtymOutlinedFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_pin_new_input")
+                )
+
+                OutlinedTextField(
+                    value = confirmNewPin,
+                    onValueChange = { raw ->
+                        confirmNewPin = raw.filter { it.isDigit() }.take(PIN_LENGTH)
+                        errorMessage = null
+                    },
+                    label = { Text("Confirm 4-Digit PIN") },
+                    placeholder = { Text("••••") },
+                    isError = confirmNewPin.isNotEmpty() && newPin != confirmNewPin,
+                    singleLine = true,
+                    enabled = !isSaving,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = medtymOutlinedFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_pin_confirm_input")
+                )
+
+                errorMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (!isValidPinFormat(newPin)) {
+                        errorMessage = "Enter a 4-digit numeric PIN."
+                        return@Button
+                    }
+                    if (newPin != confirmNewPin) {
+                        errorMessage = "PINs do not match."
+                        return@Button
+                    }
+                    if (requireCurrentPrompt && currentCredential.isBlank()) {
+                        errorMessage = "Enter your current PIN or password."
+                        return@Button
+                    }
+                    isSaving = true
+                    errorMessage = null
+                    scope.launch {
+                        val result = updateLoginPin(
+                            auth = Firebase.auth,
+                            newPin = newPin,
+                            currentPinOrPassword = currentCredential.ifBlank { null }
+                        )
+                        isSaving = false
+                        result.onSuccess {
+                            onPinUpdated()
+                        }.onFailure { err ->
+                            if (err.message == "RECENT_LOGIN_REQUIRED") {
+                                requireCurrentPrompt = true
+                                errorMessage = "Enter your current PIN or password to verify."
+                            } else {
+                                errorMessage = err.localizedMessage ?: "Failed to update PIN."
+                            }
+                        }
+                    }
+                },
+                enabled = !isSaving,
+                modifier = Modifier.testTag("confirm_change_pin_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Text("Save PIN")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
+                Text("Cancel")
+            }
+        }
+    )
 }

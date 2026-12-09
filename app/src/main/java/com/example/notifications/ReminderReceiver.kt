@@ -14,7 +14,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val medicineId = intent.getStringExtra(EXTRA_MEDICINE_ID) ?: return
         val memberName = intent.getStringExtra(EXTRA_MEMBER_NAME)?.ifBlank { "Self" } ?: "Self"
         val medicineName = intent.getStringExtra(EXTRA_MEDICINE_NAME) ?: "Medicine"
+        val power = intent.getStringExtra(EXTRA_POWER).orEmpty()
         val dosage = intent.getStringExtra(EXTRA_DOSAGE) ?: "1 dose"
+        val formLabel = intent.getStringExtra(EXTRA_FORM_LABEL).orEmpty()
         val mealRelation = MealRelation.fromRaw(intent.getStringExtra(EXTRA_MEAL_RELATION))
         val slot = TimeSlot.fromRaw(intent.getStringExtra(EXTRA_SLOT))
         val hour = intent.getIntExtra(EXTRA_HOUR, slot.defaultHour)
@@ -42,16 +44,19 @@ class ReminderReceiver : BroadcastReceiver() {
             return
         }
 
-        MedicationNotificationHelper.showReminderNotification(
+        AlarmPlaybackService.startAlarm(
             context = context,
             medicineId = medicineId,
             memberName = memberName,
             medicineName = medicineName,
+            power = power.ifBlank { cached?.power.orEmpty() },
             dosage = dosage,
+            formLabel = formLabel.ifBlank { cached?.formLabel.orEmpty() },
             mealRelation = mealRelation,
             slot = slot,
             hour = hour,
-            minute = minute
+            minute = minute,
+            isSnooze = isSnooze
         )
 
         if (!isSnooze && cached != null) {
@@ -67,7 +72,9 @@ class ReminderReceiver : BroadcastReceiver() {
         const val EXTRA_MEDICINE_ID = "extra_medicine_id"
         const val EXTRA_MEMBER_NAME = "extra_member_name"
         const val EXTRA_MEDICINE_NAME = "extra_medicine_name"
+        const val EXTRA_POWER = "extra_power"
         const val EXTRA_DOSAGE = "extra_dosage"
+        const val EXTRA_FORM_LABEL = "extra_form_label"
         const val EXTRA_MEAL_RELATION = "extra_meal_relation"
         const val EXTRA_SLOT = "extra_slot"
         const val EXTRA_HOUR = "extra_hour"
