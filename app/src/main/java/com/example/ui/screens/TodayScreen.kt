@@ -1800,7 +1800,7 @@ private fun DailyStepsDashboardCard(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Tap to sync Active Calories & Distance",
+                                        text = "Tap to sync Active Cal & Distance",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
